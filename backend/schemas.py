@@ -9,6 +9,7 @@ import enums
 # release_date / planned_close_date …）保持 datetime——那些本来就是本地时间，
 # 转换会凭空加 8 小时。详见 timeutil.py 顶部说明。
 from timeutil import LocalDT
+from license_algorithms import algorithm_values
 
 
 # Pydantic v2 把 model_ 视为受保护命名空间，CustomerStatus 里有个 `model` 列，
@@ -397,7 +398,7 @@ class MachineLicenseOut(BaseModel):
     tool_id: str = ""
     uuid: str = ""
     throughput_package: str = ""
-    algorithm: str = ""
+    algorithm: List[str] = Field(default_factory=list)
     optional_features: List[str] = []
     version: int = 0
     file_version: int = 0
@@ -410,9 +411,14 @@ class MachineLicenseWrite(BaseModel):
     tool_id: str = Field("", max_length=256)
     uuid: str = Field("", max_length=256)
     throughput_package: str = Field("", max_length=128)
-    algorithm: str = Field("", max_length=128)
+    algorithm: List[str] = Field(default_factory=list, max_length=100)
     optional_features: List[str] = Field(default_factory=list, max_length=100)
     remark: str = Field("", max_length=10000)
+
+    @field_validator('algorithm', mode='before')
+    @classmethod
+    def normalize_algorithm(cls, value):
+        return algorithm_values(value)
 
 
 class MachineLicenseUpdate(MachineLicenseWrite):

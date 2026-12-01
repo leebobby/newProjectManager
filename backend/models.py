@@ -304,7 +304,7 @@ class MachineLicense(Base):
     tool_id = Column(String(256), nullable=False, default="", comment="ToolID（网元名称）")
     uuid = Column(String(256), nullable=False, default="", comment="UUID")
     throughput_package = Column(String(128), nullable=False, default="", comment="产率包")
-    algorithm = Column(String(128), nullable=False, default="", comment="高阶算法特性")
+    algorithm = Column(Text, nullable=False, default="[]", comment="高阶算法特性")
     optional_features_json = Column(Text, nullable=False, default="[]", comment="可选特性")
     version = Column(Integer, nullable=False, default=0, comment="乐观锁版本号")
     file_version = Column(Integer, nullable=False, default=0, comment="文件版本")

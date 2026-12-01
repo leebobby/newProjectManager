@@ -103,7 +103,7 @@ def test_configuration_is_shared_validated_and_in_use_options_are_kept(client, a
     good = client.put('/api/config', headers=admin_headers, json={'license_algorithms': ['高精度', ' 新算法 ', '新算法']})
     assert good.status_code == 200 and good.json()['license_algorithms'] == ['高精度', '新算法']
     assert good.json()['customer_machine_models'] == setup['settings']['customer_machine_models']
-    assert setup['create']({'algorithm': '新算法'})['algorithm'] == '新算法'
+    assert setup['create']({'algorithm': '新算法'})['algorithm'] == ['新算法']
 
 
 def test_concurrent_uploads_conflict_and_failure_cleans_new_file(client, admin_headers, license_setup, monkeypatch):
@@ -187,3 +187,58 @@ def test_legacy_files_upgrade_idempotently_without_changing_paths_or_metadata(tm
         assert json.loads(files[0]['snapshot_json'])['remark'] == '原备注'
         assert connection.exec_driver_sql('SELECT file_version,version,created_at FROM machine_licenses').one() == (1, 0, '2026-01-01 02:00:00')
     assert file.read_bytes() == b'\xffold\x00'
+
+
+def test_algorithm_multiselect_roundtrip_clear_history_and_legacy(client, admin_headers, license_setup):
+    setup = license_setup
+    assert client.put('/api/config', headers=admin_headers,
+        json={'license_algorithms': ['高精度', '智能优化']}).status_code == 200
+    item = setup['create']({'algorithm': ['高精度', '智能优化', '高精度']}, b'original')
+    assert item['algorithm'] == ['高精度', '智能优化']
+    lid = item['id']
+    rows = client.get('/api/licenses', headers=admin_headers,
+        params={'machine_status_id': setup['machine']['id']}).json()
+    assert next(row for row in rows if row['id'] == lid)['algorithm'] == item['algorithm']
+    assert client.put('/api/config', headers=admin_headers,
+        json={'license_algorithms': ['高精度']}).status_code == 400
+    invalid = client.put(f'/api/licenses/{lid}', headers=admin_headers,
+        json={'version': item['version'], 'algorithm': ['未知算法']})
+    assert invalid.status_code == 400
+    cleared = client.put(f'/api/licenses/{lid}', headers=admin_headers,
+        json={'version': item['version'], 'algorithm': []})
+    assert cleared.status_code == 200 and cleared.json()['algorithm'] == []
+    history = client.get(f'/api/licenses/{lid}/files', headers=admin_headers).json()
+    assert history[0]['snapshot']['algorithm'] == ['高精度', '智能优化']
+    # 旧客户端单选请求、旧数据库值和旧文件快照仍可读取，不拆分算法名称。
+    legacy = setup['create']({'algorithm': '高精度'}, b'legacy')
+    assert legacy['algorithm'] == ['高精度']
+    from database import SessionLocal
+    import models
+    with SessionLocal() as db:
+        row = db.get(models.MachineLicense, legacy['id'])
+        row.algorithm = '历史算法,完整名称'
+        row.files[0].snapshot_json = json.dumps({'algorithm': '历史算法,完整名称'})
+        db.commit()
+    rows = client.get('/api/licenses', headers=admin_headers,
+        params={'machine_status_id': setup['machine']['id']}).json()
+    assert next(row for row in rows if row['id'] == legacy['id'])['algorithm'] == ['历史算法,完整名称']
+    assert client.get(f"/api/licenses/{legacy['id']}/files", headers=admin_headers).json()[0]['snapshot']['algorithm'] == ['历史算法,完整名称']
+
+
+def test_algorithm_migration_keeps_old_values_and_is_idempotent(client, tmp_path):
+    import sqlalchemy as sa
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    source = Path(__file__).resolve().parents[1] / 'alembic/versions/0023_license_algorithm_multi.py'
+    spec = importlib.util.spec_from_file_location('algorithm_migration', source)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    engine = sa.create_engine('sqlite:///' + str(tmp_path / 'legacy-algorithm.db'))
+    with engine.begin() as conn:
+        conn.exec_driver_sql('CREATE TABLE machine_licenses (id INTEGER PRIMARY KEY, algorithm VARCHAR(128) NOT NULL)')
+        conn.exec_driver_sql("INSERT INTO machine_licenses VALUES (1, '高精度'), (2, ''), (3, '算法A,算法B')")
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.upgrade()
+            migration.upgrade()
+        assert [json.loads(row[0]) for row in conn.exec_driver_sql('SELECT algorithm FROM machine_licenses ORDER BY id')] == [['高精度'], [], ['算法A,算法B']]
+        assert isinstance(sa.inspect(conn).get_columns('machine_licenses')[1]['type'], sa.Text)

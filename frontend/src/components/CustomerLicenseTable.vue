@@ -172,12 +172,12 @@ async function changeModel(value) {
 function openEditor(row = null) {
   Object.assign(editor, { visible: true, row, file: null, key: editor.key + 1,
     form: { tool_id: row?.tool_id || '', uuid: row?.uuid || '', throughput_package: row?.throughput_package || '',
-      algorithm: row?.algorithm || '', optional_features: [...(row?.optional_features || [])], remark: row?.remark || '' } })
+      algorithm: [...(row?.algorithm || [])], optional_features: [...(row?.optional_features || [])], remark: row?.remark || '' } })
   loadOptions()
 }
 async function saveEditor() {
   editor.saving = true
-  const form = { ...editor.form, throughput_package: editor.form.throughput_package || '', algorithm: editor.form.algorithm || '' }
+  const form = { ...editor.form, throughput_package: editor.form.throughput_package || '', algorithm: editor.form.algorithm || [] }
   try {
     if (editor.row) await licenseApi.update(editor.row.id, { ...form, version: editor.row.version })
     else await licenseApi.create({ machine_status_id: props.machine.id, metadata: form, file: editor.file })
