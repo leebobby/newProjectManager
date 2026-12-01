@@ -25,7 +25,7 @@ test('客户 License 配置、机台型号联动和历史文件下载', async ({
     await page.goto('/customers')
     await page.getByRole('button', { name: '客户面信息配置', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: '客户面信息配置', exact: true })
-    for (const [label, value] of [['机台类型', 'YLS-测试-' + key], ['产率包', '产率-' + key], ['高阶算法特性', '算法-' + key], ['可选特性', '特性-' + key]]) {
+    for (const [label, value] of [['机台类型', 'YLS-测试-' + key], ['产率包', '产率-' + key], ['高阶算法特性', '算法-' + key], ['高阶算法特性', '算法二-' + key], ['可选特性', '特性-' + key]]) {
       const combo = dialog.getByRole('combobox', { name: label + '配置', exact: true })
       await combo.fill(value)
       await page.getByRole('option', { name: value, exact: true }).click()
@@ -55,6 +55,8 @@ test('客户 License 配置、机台型号联动和历史文件下载', async ({
     await dialog.getByRole('textbox', { name: 'UUID', exact: true }).fill('UUID-' + key)
     await select(dialog, '产率包', '产率-' + key)
     await select(dialog, '高阶算法特性', '算法-' + key)
+    await page.getByRole('option', { name: '算法二-' + key, exact: true }).click()
+    await page.keyboard.press('Escape')
     await select(dialog, '可选特性', '特性-' + key)
     await page.keyboard.press('Escape')
     await dialog.locator('input[type=file]').setInputFiles({ name: 'initial.lic', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 255, 12, 31]) })
@@ -81,6 +83,11 @@ test('客户 License 配置、机台型号联动和历史文件下载', async ({
     await page.reload()
     row = block.getByRole('row').filter({ hasText: 'replacement.bin' })
     await expect(row).toContainText('V2')
+    await row.getByRole('button', { name: '编辑', exact: true }).click()
+    dialog = page.getByRole('dialog', { name: '编辑 License', exact: true })
+    await expect(dialog).toContainText('算法-' + key)
+    await expect(dialog).toContainText('算法二-' + key)
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
     await expect(row.getByRole('textbox', { name: 'ToolID（网元名称）', exact: true })).toHaveValue('EDIT-' + key)
     await row.getByRole('button', { name: '变更历史', exact: true }).click()
     const drawer = page.getByRole('dialog', { name: 'License 变更历史', exact: true })
@@ -89,6 +96,7 @@ test('客户 License 配置、机台型号联动和历史文件下载', async ({
     await expect(drawer).toContainText('V1 授权信息快照')
     await expect(drawer.locator('.el-descriptions')).toContainText('YLS-测试-' + key)
     await expect(drawer.locator('.el-descriptions')).toContainText('NE-' + key)
+    await expect(drawer.locator('.el-descriptions')).toContainText('算法二-' + key)
     const downloaded = page.waitForEvent('download')
     await old.getByRole('button', { name: '下载', exact: true }).click()
     const download = await downloaded

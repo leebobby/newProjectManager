@@ -16,6 +16,7 @@ import schemas
 from auth import get_current_user, require_admin
 from database import get_db
 from license_options import validate_choice
+from license_algorithms import algorithm_values
 from op_log import log_op
 
 router = APIRouter(prefix="/api/licenses", tags=["licenses"])
@@ -54,7 +55,7 @@ def _item(db, lid):
 
 def _snapshot(item):
     return dict(model=item.machine_status.model or '', tool_id=item.tool_id, uuid=item.uuid,
-                throughput_package=item.throughput_package, algorithm=item.algorithm,
+                throughput_package=item.throughput_package, algorithm=algorithm_values(item.algorithm),
                 optional_features=json.loads(item.optional_features_json or '[]'), remark=item.remark or '')
 
 
@@ -67,9 +68,15 @@ def _out(item):
 
 def _values(payload, old=None):
     values = payload.model_dump(exclude_unset=True, exclude={'version', 'machine_status_id'})
-    for key, option_key in (('throughput_package', 'license_throughput_packages'), ('algorithm', 'license_algorithms')):
+    for key, option_key in (('throughput_package', 'license_throughput_packages'),):
         if key in values:
             values[key] = validate_choice(option_key, values[key], getattr(old, key, ''))
+    if 'algorithm' in values:
+        previous = algorithm_values(old.algorithm) if old else []
+        selected = values['algorithm']
+        for value in selected:
+            validate_choice('license_algorithms', value, value if value in previous else '')
+        values['algorithm'] = json.dumps(selected, ensure_ascii=False)
     if 'optional_features' in values:
         previous = json.loads(old.optional_features_json or '[]') if old else []
         choices = list(dict.fromkeys(v.strip() for v in values.pop('optional_features')))
@@ -194,12 +201,18 @@ def upload_version(lid: int, request: Request, version: int = Form(...), note: s
     return _out(item)
 
 
+def _file_snapshot(file):
+    snapshot = json.loads(file.snapshot_json)
+    snapshot['algorithm'] = algorithm_values(snapshot.get('algorithm'))
+    return snapshot
+
+
 @router.get('/{lid}/files', response_model=List[schemas.MachineLicenseFileOut])
 def list_files(lid: int, db: Session = Depends(get_db), _: models.User = Depends(get_current_user)):
     item = _item(db, lid)
     return [dict(id=f.id, file_version=f.file_version, file_name=f.file_name, file_size=f.file_size,
                  uploaded_by=f.uploaded_by or '', uploaded_at=f.uploaded_at, note=f.note or '',
-                 snapshot=json.loads(f.snapshot_json)) for f in item.files]
+                 snapshot=_file_snapshot(f)) for f in item.files]
 
 
 def _download(path, name):

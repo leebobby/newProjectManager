@@ -2,6 +2,7 @@
 import json
 
 from fastapi import HTTPException
+from license_algorithms import algorithm_values
 
 DEFAULTS = {
     "customer_machine_models": ["YLS3000", "YLS5000", "YLS3000Y", "YLS5000Y"],
@@ -40,7 +41,8 @@ def validate_config(payload, db):
                    "license_algorithms": "algorithm", "license_optional_features": "optional_features_json"}[key]
             used = set()
             for (v,) in db.query(getattr(models.MachineLicense, col)).distinct():
-                used.update(json.loads(v or "[]") if key == "license_optional_features" else ([v] if v else []))
+                used.update(algorithm_values(v) if key == "license_algorithms" else
+                            json.loads(v or "[]") if key == "license_optional_features" else ([v] if v else []))
         # 只拦当前配置中仍在使用的选项，历史未配置的自由值不妨碍配置保存。
         removed = (set(options()[key]) - set(values)) & used
         if removed:
