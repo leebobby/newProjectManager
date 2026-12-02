@@ -62,6 +62,14 @@
              二是 Vue 的模板编译器会把模板里的 <style> 当副作用标签整个丢掉，
              所以也不能把样式塞进 svg 内部的 <style> 里。属性是唯一两边都成立的写法 -->
 
+        <defs>
+          <linearGradient :id="timeGradientId" gradientUnits="userSpaceOnUse" x1="0" y1="0" :x2="W" y2="0">
+            <stop offset="0%" :stop-color="PAST" />
+            <stop :offset="layout.timeBoundary" :stop-color="PAST" />
+            <stop :offset="layout.timeBoundary" :stop-color="CURRENT" />
+            <stop offset="100%" :stop-color="CURRENT" />
+          </linearGradient>
+        </defs>
         <!-- 月份网格 -->
         <g>
           <template v-for="t in layout.months" :key="t.x">
@@ -84,26 +92,25 @@
           <path
             v-if="!mv.isMain"
             :d="mv.branchPath"
-            :stroke="mv.color"
+            :stroke="`url(#${timeGradientId})`"
             stroke-width="2"
-            opacity="0.7"
             fill="none"
           />
           <line
             v-if="mv.isMain && mv.preX != null"
             :x1="mv.preX" :y1="mv.y" :x2="mv.startX" :y2="mv.y"
-            :stroke="mv.color" stroke-width="2" stroke-dasharray="4 4" opacity="0.45"
+            :stroke="`url(#${timeGradientId})`" stroke-width="2" stroke-dasharray="4 4"
           />
           <line
             :x1="mv.startX" :y1="mv.y" :x2="mv.endX" :y2="mv.y"
-            :stroke="mv.color" :stroke-width="mv.isMain ? 5 : 3" stroke-linecap="butt"
+            :stroke="`url(#${timeGradientId})`" :stroke-width="mv.isMain ? 5 : 3" stroke-linecap="butt"
           />
           <!-- 起点在窗口之外：标 « 而不是让线贴着左边缘——贴边看着像"这个大版本
                就是从这天开始的"，而它其实更早 -->
           <text
             v-if="mv.clipped"
             :x="mv.startX - 7" :y="mv.y + 4" text-anchor="end"
-            :fill="mv.color" font-size="13" font-weight="600"
+            :fill="mv.startPast ? PAST : CURRENT" font-size="13" font-weight="600"
           >
             «
             <title>{{ mv.version_no }} 的开始时间早于当前时间范围，线是从窗口左边缘画起的</title>
@@ -119,38 +126,29 @@
             <title>{{ mv.version_no }} · 截至 {{ mv.endLabel }}（线尾多画 {{ TAIL_DAYS }} 天，不代表计划到这天）</title>
           </polygon>
 
-          <!-- 节点名称与发布日期成组避让；密集时仍可悬停查看完整信息。 -->
-          <!-- 未发布＝**换色**（琥珀实心），不再是空心圈：空心在缩小和打印时几乎看不见，
-               而"这个版本还没发"恰恰是看这张图的人最想一眼扫到的事。琥珀已经从泳道
-               配色里摘掉了，所以它永远不会和某条泳道的已发布节点撞色 -->
+          <!-- 版本号固定在轴上，日期固定在轴下；同轨标签成对避让。 -->
           <g v-for="n in mv.nodes" :key="n.id" class="vt-version-node" role="button" tabindex="0"
              :aria-label="`${n.version_no} ${n.dateKind} ${n.dateLabel}，查看合入需求`"
              @mouseenter="showRequirements($event, n)" @mouseleave="hideRequirements"
              @focus="showRequirements($event, n)" @blur="hideRequirements"
              @click="showRequirements($event, n)" @keydown.enter.prevent="showRequirements($event, n)"
              @keydown.space.prevent="showRequirements($event, n)" @keydown.esc="closeRequirements">
-            <circle
-              :cx="n.x" :cy="mv.y" :r="mv.nodeR"
-              :fill="n.released ? mv.color : PLANNED"
-              :stroke="n.released ? mv.color : PLANNED" stroke-width="1.5"
+            <polygon class="vt-node-marker" :data-time="n.past ? 'past' : 'current'"
+              :points="`${n.x},${mv.y - mv.nodeR} ${n.x - mv.nodeR},${mv.y + mv.nodeR} ${n.x + mv.nodeR},${mv.y + mv.nodeR}`"
+              :fill="n.color" :stroke="n.color" stroke-width="1"
             >
               <title>{{ n.version_no }} {{ n.title }} · {{ n.dateKind }} {{ n.dateLabel }}{{ n.sub }}</title>
-            </circle>
+            </polygon>
             <template v-if="n.showLabel">
-              <line
-                v-if="!n.above"
-                :x1="n.x" :y1="mv.y + layout.leadFrom" :x2="n.x" :y2="mv.y + layout.leadTo"
-                :stroke="C.leader" stroke-width="1"
-              />
               <text
                 :x="n.x" :y="mv.y + n.labelOffset"
-                text-anchor="middle" :fill="n.released ? C.nodeLabel : PLANNED"
+                text-anchor="middle" :fill="n.color"
                 :font-size="layout.labelFS"
                 class="vt-node-label"
               >{{ n.version_no }}</text>
-              <text class="vt-node-date" :x="n.x" :y="mv.y + n.labelOffset + 13"
-                    text-anchor="middle" :fill="n.released ? C.nodeLabel : PLANNED" font-size="10"
-              >{{ n.dateKind }} {{ n.dateLabel }}</text>
+              <text class="vt-node-date" :x="n.x" :y="mv.y + n.dateOffset"
+                    text-anchor="middle" :fill="n.color" font-size="10"
+              >{{ n.dateLabel }}</text>
             </template>
           </g>
 
@@ -168,12 +166,11 @@
           </g>
         </g>
 
-        <!-- 图例画进 svg 里，导出的那张图才带得走「琥珀＝还没发布」这条说明 -->
         <g v-if="layout.showLegend">
-          <circle cx="40" :cy="layout.legendY - 4" r="4" :fill="layout.legendColor" />
-          <text x="50" :y="layout.legendY" :fill="C.nodeLabel" font-size="10">已发布（取所在大版本的颜色）</text>
-          <circle cx="212" :cy="layout.legendY - 4" r="4" :fill="PLANNED" />
-          <text x="222" :y="layout.legendY" :fill="PLANNED" font-size="10">计划中，未发布</text>
+          <polygon :points="`40,${layout.legendY - 9} 35,${layout.legendY} 45,${layout.legendY}`" :fill="PAST" />
+          <text x="52" :y="layout.legendY" :fill="PAST" font-size="10">过去时间</text>
+          <polygon :points="`160,${layout.legendY - 9} 155,${layout.legendY} 165,${layout.legendY}`" :fill="CURRENT" />
+          <text x="172" :y="layout.legendY" :fill="CURRENT" font-size="10">当前及后续时间</text>
         </g>
       </svg>
 
@@ -195,7 +192,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, useId } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
 import { fmtDate } from '../utils/format'
@@ -229,11 +226,9 @@ function showRequirements(event, node) {
   hoverVisible.value = true
 }
 watch(() => props.majors, closeRequirements, { deep: true })
-// 琥珀 #E6A23C 从泳道配色里**摘掉了**，专门留给「计划中未发布」的节点。
-// 不摘的话，落在琥珀色泳道上的已发布节点会和未发布节点同色，而那一条泳道
-// 单独看完全正常——最难被当成 bug 报的那类
-const PALETTE = ['#409EFF', '#67C23A', '#F56C6C', '#9B59B6', '#1ABC9C', '#909399']
-const PLANNED = '#E6A23C'
+const PAST = '#999999'
+const CURRENT = '#000000'
+const timeGradientId = `version-time-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 // 线尾比最后一个节点多伸的天数。**只是画法，不是数据**：范围结束时间没有被改写，
 // 箭头的 tooltip 里写的仍是真正的结束日期
 const TAIL_DAYS = 5
@@ -245,7 +240,7 @@ const LEVEL_LABEL = { major: '大版本', release: '版本', iteration: '迭代�
 
 // 图上非节点部分的颜色。写在这儿而不是 <style scoped> 里，模板按属性绑上去，
 // 导出的 svg 才带得走（见模板里的说明）
-const C = { grid: '#f0f2f5', axisText: '#c0c4cc', today: '#f56c6c', leader: '#dcdfe6', nodeLabel: '#606266' }
+const C = { grid: '#eeeeee', axisText: '#999999', today: CURRENT }
 const FONT = '"Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif'
 
 // 0=全部（横轴自动收窄到有内容的区间）；3/6/12=近 N 月；-1=自定义月份区间
@@ -291,20 +286,15 @@ function explicitWindow(dataMax) {
   return null
 }
 
-const hint = computed(() => {
-  const scope = rangeMonths.value === 0
-    ? '横轴已收窄到有内容的时间段（起点更早的泳道左端标 «，要看完整范围请按月份区间选）'
-    : '横轴按所选时间范围铺满'
-  const base = '主干大版本画成主线，分支从拉出时间点拉枝'
-  if (level.value === 'major') return `${base}；当前只画大版本的起止，不画节点。${scope}`
-  return `${base}；节点为${LEVEL_LABEL[level.value]}（悬停看详情），琥珀＝计划中未发布。${scope}`
-})
+const hint = computed(() => level.value === 'major' ? '' : '悬停版本节点查看合入需求')
 
 const layout = computed(() => {
   const padL = 40
   const padR = Math.max(144, 36 + props.majors.reduce((width, major) =>
     Math.max(width, (String(major.version_no || '').length + 3) * 8 + 14), 0))
-  const top = 76
+  const top = 92
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const nowT = today.getTime()
   const lv = level.value
 
   // 1) 解析每个大版本的起止 + 节点日期
@@ -416,19 +406,16 @@ const layout = computed(() => {
     (n, r) => n + r.nodes.filter((x) => x.t >= clipMin && x.t <= clipMax).length, 0,
   )
   const sparse = visibleNodes <= SPARSE_NODE_MAX
-  const laneGap = 150
   const nodeR = (lv === 'iteration' ? 3 : 4) + (sparse ? 2 : 0)
   const labelFS = 11
   const labelUp = nodeR + 10
   const labelDown = nodeR + labelFS + 9
-  const leadFrom = nodeR
-  const leadTo = nodeR + 7
 
   const hasMaster = placeable.some((r) => r.m.line === 'master')
   const mainY = top + 12
+  let previousY = mainY, previousBelow = 0
   const majors = placeable.map((r, i) => {
-    const color = PALETTE[i % PALETTE.length]
-    const y = mainY + i * laneGap
+    const color = clamp(r.endT ?? r.startT) < nowT ? PAST : CURRENT
     const startX = xOf(r.startT)
     const endX = xOf(r.endT ?? r.startT)
     // 一条主干都没标时退回「排在最前的那条」，免得整张图没有主线可挂分支
@@ -438,29 +425,33 @@ const layout = computed(() => {
     const labelW = Math.max(34, labelText.length * 8 + 14)
     const labelX = endX + (isMain ? 12 : 10) + 4
 
-    // 节点标签上下交错（even=上 / odd=下），同一行内重叠则隐藏标签
-    const tracks = [[-1e9, -1e9], [-1e9, -1e9]]
+    // 上下两侧使用相同的避让行，确保版本号始终在上、日期始终在下。
+    const tracks = [-1e9, -1e9, -1e9, -1e9]
     const nodes = r.nodes
       .filter((n) => n.t >= clipMin && n.t <= clipMax)
-      .map((n, k) => {
+      .map((n) => {
         const x = xOf(n.t)
         const halfW = Math.max(String(n.version_no || '').length * labelFS * 0.56, 92) / 2
-        let side = k % 2
-        let slot = tracks[side].findIndex(right => x - halfW >= right + 6)
-        if (slot < 0) {
-          side = 1 - side
-          slot = tracks[side].findIndex(right => x - halfW >= right + 6)
-        }
+        const slot = tracks.findIndex(right => x - halfW >= right + 6)
         const showLabel = slot >= 0
-        if (showLabel) tracks[side][slot] = x + halfW
-        const above = side === 0
-        const labelOffset = above ? -labelUp - 13 - Math.max(slot, 0) * 30 : labelDown + Math.max(slot, 0) * 30
-        return { ...n, x, dateLabel: fmtDate(n.t), above, showLabel, labelOffset }
+        if (showLabel) tracks[slot] = x + halfW
+        const row = Math.max(slot, 0)
+        return { ...n, x, dateLabel: fmtDate(n.t), showLabel,
+          labelOffset: -labelUp - row * 17, dateOffset: labelDown + row * 17,
+          past: n.t < nowT, color: n.t < nowT ? PAST : CURRENT }
+
       })
+
+    const shown = nodes.filter(n => n.showLabel)
+    const maxAbove = Math.max(labelUp, ...shown.map(n => -n.labelOffset))
+    const maxBelow = Math.max(labelDown, ...shown.map(n => n.dateOffset))
+    const y = i === 0 ? mainY : previousY + previousBelow + maxAbove + labelFS + 18
+    previousY = y; previousBelow = maxBelow
 
     const out = {
       id: r.m.id, version_no: r.m.version_no, title: r.m.title || '',
       color, y, startX, endX, isMain, clipped, nodes, nodeR, labelX, labelW,
+      startPast: clamp(r.startT) < nowT,
       released: r.relT != null, releaseLabel: fmtDate(r.relT), endLabel: fmtDate(r.baseEnd),
     }
     if (isMain) {
@@ -492,24 +483,21 @@ const layout = computed(() => {
     d.setMonth(d.getMonth() + 1)
   }
 
-  const axisY = mainY + (majors.length - 1) * laneGap + 90
-  const nowT = Date.now()
+  const axisY = previousY + previousBelow + 30
   const todayX = nowT >= minT && nowT <= maxT ? xOf(nowT) : null
   const nodeSkipped = placeable.reduce((n, r) => n + r.missing, 0)
   // 被时间窗口挡在外面的节点数：只筛不报的表现是"这个版本怎么不在图上"
   const nodeClipped = placeable.reduce(
     (n, r) => n + r.nodes.filter((x) => x.t < clipMin || x.t > clipMax).length, 0,
   )
-  // 图例只在画节点的粒度下才有意义；它必须画进 svg 里而不是写在页面上，
-  // 导出的那张图才带得走「琥珀＝还没发布」这条说明
+  // 图例随图导出，黑灰只表达时间，不表达版本发布状态。
   const showLegend = lv !== 'major'
   const legendY = axisY + 34
-  const legendColor = majors.length ? majors[0].color : PALETTE[0]
 
   return {
     empty: false, skipped, nodeSkipped, nodeClipped, majors, months, top, axisY, todayX,
-    labelFS, labelUp, labelDown, leadFrom, leadTo, sparse,
-    showLegend, legendY, legendColor,
+    labelFS, sparse,
+    showLegend, legendY, timeBoundary: `${(xOf(nowT) / W.value) * 100}%`,
     height: axisY + (showLegend ? 46 : 24),
   }
 })

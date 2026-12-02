@@ -59,10 +59,10 @@ test('版本时间轴铺满窗口、独立收尾，标签紧贴箭头，选择�
               inside: box.left >= frame.left && box.right <= frame.right, box }
           })
           const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
-          const nodes = [...svg.querySelectorAll('circle')].filter(node => node.querySelector('title'))
+          const nodes = [...svg.querySelectorAll('.vt-node-marker')]
           return { labels: labels.map(({ box, ...label }) => label),
             covered: nodes.filter(node => labels.some(label => intersects(node.getBoundingClientRect(), label.box))).length,
-            valid: nodes.every(node => Number.isFinite(Number(node.getAttribute('cx')))), scale: svg.getScreenCTM().a }
+            valid: nodes.every(node => Number.isFinite(Number(node.points[0].x))), scale: svg.getScreenCTM().a }
         })
         expect(result.labels.every(label => label.inside && Math.abs(label.gap - 4) < 1)).toBeTruthy()
         expect(result.covered).toBe(0)
