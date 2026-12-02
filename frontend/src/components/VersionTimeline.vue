@@ -119,17 +119,22 @@
             <title>{{ mv.version_no }} · 截至 {{ mv.endLabel }}（线尾多画 {{ TAIL_DAYS }} 天，不代表计划到这天）</title>
           </polygon>
 
-          <!-- 版本节点：标签上下交错 + 重叠自动隐藏（仍可悬停） -->
+          <!-- 节点名称与发布日期成组避让；密集时仍可悬停查看完整信息。 -->
           <!-- 未发布＝**换色**（琥珀实心），不再是空心圈：空心在缩小和打印时几乎看不见，
                而"这个版本还没发"恰恰是看这张图的人最想一眼扫到的事。琥珀已经从泳道
                配色里摘掉了，所以它永远不会和某条泳道的已发布节点撞色 -->
-          <g v-for="n in mv.nodes" :key="n.id">
+          <g v-for="n in mv.nodes" :key="n.id" class="vt-version-node" role="button" tabindex="0"
+             :aria-label="`${n.version_no} ${n.dateKind} ${n.dateLabel}，查看合入需求`"
+             @mouseenter="showRequirements($event, n)" @mouseleave="hideRequirements"
+             @focus="showRequirements($event, n)" @blur="hideRequirements"
+             @click="showRequirements($event, n)" @keydown.enter.prevent="showRequirements($event, n)"
+             @keydown.space.prevent="showRequirements($event, n)" @keydown.esc="closeRequirements">
             <circle
               :cx="n.x" :cy="mv.y" :r="mv.nodeR"
               :fill="n.released ? mv.color : PLANNED"
               :stroke="n.released ? mv.color : PLANNED" stroke-width="1.5"
             >
-              <title>{{ n.version_no }} {{ n.title }} · {{ n.released ? '已发布 ' : '计划 ' }}{{ n.dateLabel }}{{ n.sub }}</title>
+              <title>{{ n.version_no }} {{ n.title }} · {{ n.dateKind }} {{ n.dateLabel }}{{ n.sub }}</title>
             </circle>
             <template v-if="n.showLabel">
               <line
@@ -141,7 +146,11 @@
                 :x="n.x" :y="mv.y + n.labelOffset"
                 text-anchor="middle" :fill="n.released ? C.nodeLabel : PLANNED"
                 :font-size="layout.labelFS"
+                class="vt-node-label"
               >{{ n.version_no }}</text>
+              <text class="vt-node-date" :x="n.x" :y="mv.y + n.labelOffset + 13"
+                    text-anchor="middle" :fill="n.released ? C.nodeLabel : PLANNED" font-size="10"
+              >{{ n.dateKind }} {{ n.dateLabel }}</text>
             </template>
           </g>
 
@@ -180,15 +189,18 @@
         换个时间范围就能看到。
       </div>
     </template>
+    <VersionRequirementPopover :node="hoverNode" :anchor="hoverTarget" :visible="hoverVisible"
+                               @keep-open="keepRequirements" @leave="hideRequirements" />
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
 import { fmtDate } from '../utils/format'
 import { downloadBlob } from '../api'
+import VersionRequirementPopover from './VersionRequirementPopover.vue'
 
 const props = defineProps({
   majors: { type: Array, default: () => [] },
@@ -204,7 +216,19 @@ onMounted(() => {
   })
   observer.observe(wrapRef.value)
 })
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => { observer?.disconnect(); clearTimeout(hoverTimer) })
+const hoverNode = shallowRef(null), hoverTarget = shallowRef(null), hoverVisible = ref(false)
+let hoverTimer
+function keepRequirements() { clearTimeout(hoverTimer) }
+function closeRequirements() { clearTimeout(hoverTimer); hoverVisible.value = false }
+function hideRequirements() { clearTimeout(hoverTimer); hoverTimer = setTimeout(closeRequirements, 200) }
+function showRequirements(event, node) {
+  keepRequirements()
+  hoverTarget.value = event.currentTarget
+  hoverNode.value = node
+  hoverVisible.value = true
+}
+watch(() => props.majors, closeRequirements, { deep: true })
 // 琥珀 #E6A23C 从泳道配色里**摘掉了**，专门留给「计划中未发布」的节点。
 // 不摘的话，落在琥珀色泳道上的已发布节点会和未发布节点同色，而那一条泳道
 // 单独看完全正常——最难被当成 bug 报的那类
@@ -229,6 +253,7 @@ const rangeMonths = ref(0)
 const monthRange = ref(null) // [Date, Date]，rangeMonths === -1 时生效
 const level = ref('release') // 节点画到哪一层：major=不画节点 / release=版本 / iteration=迭代版本
 const svgRef = ref(null)
+watch([level, rangeMonths, monthRange], closeRequirements)
 
 function ts(d) {
   if (!d) return null
@@ -279,7 +304,7 @@ const layout = computed(() => {
   const padL = 40
   const padR = Math.max(144, 36 + props.majors.reduce((width, major) =>
     Math.max(width, (String(major.version_no || '').length + 3) * 8 + 14), 0))
-  const top = 50
+  const top = 76
   const lv = level.value
 
   // 1) 解析每个大版本的起止 + 节点日期
@@ -296,8 +321,8 @@ const layout = computed(() => {
       if (t != null) {
         anchors.push(t)
         relNodes.push({
-          id: 'r' + rv.id, version_no: rv.version_no, title: rv.title || '', t,
-          released: ts(rv.actual_release_date) != null,
+          id: 'r' + rv.id, versionId: rv.id, tier: 'release', version_no: rv.version_no, title: rv.title || '', t,
+          released: ts(rv.actual_release_date) != null, dateKind: ts(rv.actual_release_date) != null ? '实际' : '计划',
           sub: (rv.iteration_versions || []).length ? ` · ${(rv.iteration_versions || []).length} 个迭代版本` : '',
         })
       } else if (lv === 'release') missing += 1
@@ -306,8 +331,8 @@ const layout = computed(() => {
         if (it != null) {
           anchors.push(it)
           iterNodes.push({
-            id: 'i' + iv.id, version_no: iv.version_no, title: iv.title || '', t: it,
-            released: ts(iv.actual_release_date) != null,
+            id: 'i' + iv.id, versionId: iv.id, tier: 'iteration', version_no: iv.version_no, title: iv.title || '', t: it,
+            released: ts(iv.actual_release_date) != null, dateKind: ts(iv.actual_release_date) != null ? '实际' : '计划',
             sub: ` · 属于 ${rv.version_no}`,
           })
         } else if (lv === 'iteration') missing += 1
@@ -391,7 +416,7 @@ const layout = computed(() => {
     (n, r) => n + r.nodes.filter((x) => x.t >= clipMin && x.t <= clipMax).length, 0,
   )
   const sparse = visibleNodes <= SPARSE_NODE_MAX
-  const laneGap = 96
+  const laneGap = 150
   const nodeR = (lv === 'iteration' ? 3 : 4) + (sparse ? 2 : 0)
   const labelFS = 11
   const labelUp = nodeR + 10
@@ -419,7 +444,7 @@ const layout = computed(() => {
       .filter((n) => n.t >= clipMin && n.t <= clipMax)
       .map((n, k) => {
         const x = xOf(n.t)
-        const halfW = (String(n.version_no || '').length * labelFS * 0.56) / 2
+        const halfW = Math.max(String(n.version_no || '').length * labelFS * 0.56, 92) / 2
         let side = k % 2
         let slot = tracks[side].findIndex(right => x - halfW >= right + 6)
         if (slot < 0) {
@@ -429,7 +454,7 @@ const layout = computed(() => {
         const showLabel = slot >= 0
         if (showLabel) tracks[side][slot] = x + halfW
         const above = side === 0
-        const labelOffset = above ? -labelUp - Math.max(slot, 0) * 15 : labelDown + Math.max(slot, 0) * 15
+        const labelOffset = above ? -labelUp - 13 - Math.max(slot, 0) * 30 : labelDown + Math.max(slot, 0) * 30
         return { ...n, x, dateLabel: fmtDate(n.t), above, showLabel, labelOffset }
       })
 
@@ -467,7 +492,7 @@ const layout = computed(() => {
     d.setMonth(d.getMonth() + 1)
   }
 
-  const axisY = mainY + (majors.length - 1) * laneGap + 32
+  const axisY = mainY + (majors.length - 1) * laneGap + 90
   const nowT = Date.now()
   const todayX = nowT >= minT && nowT <= maxT ? xOf(nowT) : null
   const nodeSkipped = placeable.reduce((n, r) => n + r.missing, 0)

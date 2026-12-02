@@ -465,6 +465,7 @@ export const issueTrackApi = {
 }
 
 export const majorVersionApi = {
+  requirements: (version_id, tier) => http.get('/version-requirements', { params: { version_id, tier } }),
   all: () => http.get('/major-versions/all'),
   list: (project_id) => http.get('/major-versions', { params: project_id != null ? { project_id } : {} }),
   create: (data) => http.post('/major-versions', data),

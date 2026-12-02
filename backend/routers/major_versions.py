@@ -528,3 +528,30 @@ def list_all_iteration_versions(db: Session = Depends(get_db)):
             "released": _is_released(it.actual_release_date),
         })
     return result
+
+
+@router.get('/version-requirements')
+def timeline_requirements(
+    version_id: int,
+    tier: str = 'release',
+    db: Session = Depends(get_db),
+):
+    """时间轴悬浮交付范围：复用版本匹配和已变更排除口径，产品/领域分列。"""
+    from routers._req_scope import version_clause
+    from routers._req_progress import DOMAIN_PROGRESS_FIELDS, PRODUCT_PROGRESS_FIELDS, split_changed
+    if tier not in {'release', 'iteration'}:
+        raise HTTPException(400, '节点类型必须为 release 或 iteration')
+    version = db.get(models.ReleaseVersion if tier == 'release' else models.IterationVersion, version_id)
+    if not version:
+        raise HTTPException(404, '版本不存在')
+    result = {'version_no': version.version_no, 'products': [], 'domains': [], 'changed': {}}
+    for name, model, fields in [('products', models.IterationProductRequirement, PRODUCT_PROGRESS_FIELDS),
+                                 ('domains', models.IterationRequirement, DOMAIN_PROGRESS_FIELDS)]:
+        clause = version_clause(model, version) if tier == 'release' else model.target_version_id == version.id
+        rows = db.query(model).filter(clause).order_by(model.seq, model.id).all()
+        kept, changed = split_changed(rows, fields)
+        result[name] = [dict(id=r.id, req_no=r.req_no or '', ar_no=getattr(r, 'ar_no', '') or '',
+                            title=r.title or '', owner=getattr(r, 'owner', '') or getattr(r, 'feature_fo', '') or '',
+                            planned_version=r.planned_version or '') for r in kept]
+        result['changed'][name] = changed
+    return result
