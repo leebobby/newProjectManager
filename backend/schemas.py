@@ -127,6 +127,7 @@ class CustomerIssueBase(BaseModel):
     description: Optional[str] = ""
     issue_ref: Optional[str] = ""
     merge_major_version_id: Optional[int] = None
+    merge_release_version_id: Optional[int] = None
     urgency: Optional[str] = "一般"
     owner_user_id: Optional[int] = None
     owner_name: Optional[str] = ""
@@ -162,6 +163,7 @@ class CustomerIssueCreate(CustomerIssueBase):
 
 class CustomerIssueUpdate(BaseModel):
     merge_major_version_id: Optional[int] = None
+    merge_release_version_id: Optional[int] = None
     version: int
     description: Optional[str] = None
     issue_ref: Optional[str] = None
@@ -191,6 +193,7 @@ class CustomerIssueUpdate(BaseModel):
 
 class CustomerIssueOut(CustomerIssueBase):
     merge_major_version: str = ""
+    merge_version: str = ""
     id: int
     machine_status_id: int
     customer_id: Optional[int] = None

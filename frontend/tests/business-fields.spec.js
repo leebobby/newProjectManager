@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('客户问题选择合入大版本、专项事务选填工作量、领域需求填写 SR 和唯一 AR', async ({ page }) => {
+test('客户问题选择合入发布版本、专项事务选填工作量、领域需求填写 SR 和唯一 AR', async ({ page }) => {
   test.setTimeout(120000)
   page.setDefaultTimeout(10000)
   const login = await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })
@@ -15,6 +15,10 @@ test('客户问题选择合入大版本、专项事务选填工作量、领域�
   try {
     const major = await post('/major-versions', { version_no: 'MAJOR-' + key, title: '合入大版本' })
     created.push(['/major-versions', major.id])
+    const release = await post('/release-versions', { major_version_id: major.id, version_no: 'SPC121-' + key })
+    created.push(['/release-versions', release.id])
+    const build = await post('/iteration-versions', { release_version_id: release.id, version_no: release.version_no + 'B001' })
+    created.push(['/iteration-versions', build.id])
     const machines = await (await page.request.get('/api/customer-status', { headers })).json()
     const issue = await post('/customer-issues', { machine_status_id: machines[0].id, description: '合入验证-' + key })
     created.push(['/customer-issues', issue.id])
@@ -37,10 +41,12 @@ test('客户问题选择合入大版本、专项事务选填工作量、领域�
     const issueRow = page.getByRole('row').filter({ hasText: '合入验证-' + key })
     const selector = issueRow.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '客户问题合入版本' }) })
     await selector.click()
-    await page.getByRole('option', { name: major.version_no, exact: true }).click()
-    await expect(issueRow).toContainText(major.version_no)
+    await expect(page.getByRole('option', { name: major.version_no, exact: true })).toHaveCount(0)
+    await expect(page.getByRole('option', { name: build.version_no, exact: true })).toHaveCount(0)
+    await page.getByRole('option', { name: release.version_no, exact: true }).click()
+    await expect(issueRow).toContainText(release.version_no)
     const savedIssue = await (await page.request.get('/api/customer-issues', { headers })).json()
-    expect(savedIssue.find(row => row.id === issue.id).merge_major_version_id).toBe(major.id)
+    expect(savedIssue.find(row => row.id === issue.id).merge_release_version_id).toBe(release.id)
 
     await page.goto(`/specials/${special.id}`)
     await page.getByRole('button', { name: '进入编辑', exact: true }).click()
@@ -84,6 +90,12 @@ test('客户问题选择合入大版本、专项事务选填工作量、领域�
     const requirements = await (await page.request.get(`/api/iteration-requirements?iteration_id=${iteration.id}`, { headers })).json()
     expect(requirements.filter(row => row.req_no === sr)).toHaveLength(3)
     expect(new Set(requirements.filter(row => row.req_no === sr).map(row => row.ar_no)).size).toBe(3)
+    await page.goto('/customer-issues')
+    await expect(issueRow).toContainText(release.version_no)
+    await selector.click()
+    await expect(page.getByRole('option', { name: release.version_no, exact: true })).toBeVisible()
+    await expect(page.getByRole('option', { name: build.version_no, exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
   } finally {
     for (const [path, id] of created.reverse()) await page.request.delete(`/api${path}/${id}`, { headers })
   }
