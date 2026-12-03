@@ -1,0 +1,5 @@
+/install.cmd text eol=crlf
+/upgrade.cmd text eol=crlf
+/install.sh text eol=lf
+/upgrade.sh text eol=lf
+/deploy/*.sh text eol=lf
