@@ -119,6 +119,18 @@ class CustomerIssue(Base):
     issue_ref = Column(String(128), default="", comment="关联问题单编号（可为空）")
     merge_major_version_id = Column(Integer, ForeignKey("major_versions.id", ondelete="SET NULL"), nullable=True, index=True)
     merge_major_version = relationship("MajorVersion", foreign_keys=[merge_major_version_id])
+    merge_release_version_id = Column(Integer, ForeignKey("release_versions.id", ondelete="SET NULL"), nullable=True, index=True, comment="合入发布版本")
+    merge_release_version = relationship("ReleaseVersion", foreign_keys=[merge_release_version_id])
+
+    @property
+    def merge_version_label(self):
+        release = self.merge_release_version
+        major = release.major_version if release else self.merge_major_version
+        if major is None:
+            return ""
+        label = f"{major.project.name} · {major.version_no}" if major.project else major.version_no
+        return f"{label} / {release.version_no}" if release else label
+
     urgency = Column(String(16), default="一般", comment="重要紧急 / 紧急 / 一般")
     owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"),
                            nullable=True, index=True, comment="责任人（系统用户）")

@@ -69,6 +69,8 @@ def _serialize(row: models.CustomerIssue, machine=None, user_names: Dict[int, st
         "kind": row.kind,
         "description": row.description or "",
         "issue_ref": row.issue_ref or "",
+        "merge_release_version_id": row.merge_release_version_id,
+        "merge_version": row.merge_version_label,
         "merge_major_version_id": row.merge_major_version_id,
         "merge_major_version": ((f'{row.merge_major_version.project.name} · {row.merge_major_version.version_no}'
                                  if row.merge_major_version.project else row.merge_major_version.version_no)
@@ -104,9 +106,19 @@ def _user_name_map(db: Session, rows: List[models.CustomerIssue]) -> Dict[int, s
 
 
 def _validate_merge_version(db: Session, data: dict):
-    value = data.get('merge_major_version_id')
-    if value is not None and db.get(models.MajorVersion, value) is None:
-        raise HTTPException(400, '合入版本必须选择版本管理中的大版本')
+    if not {'merge_release_version_id', 'merge_major_version_id'} & data.keys():
+        return
+    release = data.get('merge_release_version_id')
+    major = data.get('merge_major_version_id')
+    if release is not None and major is not None:
+        raise HTTPException(400, '请只选择一个合入发布版本')
+    if release is not None and db.get(models.ReleaseVersion, release) is None:
+        raise HTTPException(400, '合入版本必须选择大版本下的发布版本，不支持迭代构建')
+    if major is not None and db.get(models.MajorVersion, major) is None:
+        raise HTTPException(400, '历史合入大版本不存在')
+    # 两套 ID 不共用命名空间，换选或清空时不能回退到旧大版本。
+    data['merge_release_version_id'] = release
+    data['merge_major_version_id'] = major
 
 
 def _sort_key(d: Dict[str, Any]):
@@ -141,6 +153,7 @@ def list_items(
         joinedload(models.CustomerIssue.machine_status),
         joinedload(models.CustomerIssue.group),
         joinedload(models.CustomerIssue.merge_major_version).joinedload(models.MajorVersion.project),
+        joinedload(models.CustomerIssue.merge_release_version).joinedload(models.ReleaseVersion.major_version).joinedload(models.MajorVersion.project),
     )
     if machine_status_id is not None:
         query = query.filter(models.CustomerIssue.machine_status_id == machine_status_id)
@@ -334,6 +347,7 @@ def export_xlsx(
         joinedload(models.CustomerIssue.machine_status),
         joinedload(models.CustomerIssue.group),
         joinedload(models.CustomerIssue.merge_major_version).joinedload(models.MajorVersion.project),
+        joinedload(models.CustomerIssue.merge_release_version).joinedload(models.ReleaseVersion.major_version).joinedload(models.MajorVersion.project),
     )
     if not include_closed:
         query = query.filter(models.CustomerIssue.status != "CLOSED")
@@ -350,7 +364,7 @@ def export_xlsx(
         ("group_name", "责任领域", 14), ("progress_note", "问题进展", 40),
         ("status", "状态", 10), ("category", "分类专项", 14),
         ("closed_at", "闭环时间", 13),
-        ("merge_major_version", "合入版本", 24),
+        ("merge_version", "合入版本", 30),
     ]
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -517,14 +531,28 @@ async def import_from_excel(
         fill_user_fk(db, data, "owner_name", "owner_user_id")
         merge_version = str(data.pop('_merge_major_version', '') or '').strip()
         if merge_version:
-            versions = db.query(models.MajorVersion).filter(models.MajorVersion.version_no == merge_version).all()
-            if not versions:
-                versions = [version for version in db.query(models.MajorVersion).options(joinedload(models.MajorVersion.project)).all()
-                            if version.project and f'{version.project.name} · {version.version_no}' == merge_version]
-            if len(versions) != 1:
-                errors.append(f'第 {r_idx} 行：合入大版本不存在或名称不唯一，已跳过')
+            releases = db.query(models.ReleaseVersion).options(joinedload(models.ReleaseVersion.major_version).joinedload(models.MajorVersion.project)).all()
+            def release_label(version):
+                major = version.major_version
+                prefix = f'{major.project.name} · {major.version_no}' if major.project else major.version_no
+                return f'{prefix} / {version.version_no}'
+            matches = [v for v in releases if release_label(v) == merge_version]
+            if not matches:
+                matches = [v for v in releases if v.version_no == merge_version]
+            if len(matches) == 1:
+                data['merge_release_version_id'] = matches[0].id
+            elif len(matches) > 1:
+                errors.append(f'第 {r_idx} 行：合入发布版本名称不唯一，请使用含项目与大版本的完整名称，已跳过')
                 continue
-            data['merge_major_version_id'] = versions[0].id
+            else:
+                # 兼容旧导出的历史大版本；不自动映射到任意一个发布版本。
+                majors = db.query(models.MajorVersion).options(joinedload(models.MajorVersion.project)).all()
+                matches = [v for v in majors if v.version_no == merge_version or
+                    (v.project and f'{v.project.name} · {v.version_no}' == merge_version)]
+                if len(matches) != 1:
+                    errors.append(f'第 {r_idx} 行：合入发布版本不存在或名称不唯一，已跳过')
+                    continue
+                data['merge_major_version_id'] = matches[0].id
         fill_group_fk(db, data, "owner_group", "group_id")
         data["kind"] = "issue"
         data["machine_status_id"] = machine.id

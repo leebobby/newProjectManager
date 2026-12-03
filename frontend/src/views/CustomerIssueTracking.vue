@@ -160,10 +160,17 @@
 
         <el-table-column label="合入版本" width="200" fixed="right">
           <template #default="{ row }">
-            <el-select :model-value="row.merge_major_version_id" size="small" clearable filterable :persistent="false"
-                       placeholder="选择大版本" aria-label="客户问题合入版本"
-                       @change="(value) => save(row, { merge_major_version_id: value ?? null })">
-              <el-option v-for="version in majorVersions" :key="version.id" :label="version.label" :value="version.id" />
+            <el-select :model-value="row.merge_release_version_id ?? (row.merge_major_version_id ? `legacy:${row.merge_major_version_id}` : null)" size="small" clearable filterable :persistent="false"
+                       placeholder="选择发布版本" aria-label="客户问题合入版本"
+                       @change="(value) => save(row, { merge_release_version_id: value ?? null })">
+              <template #label>{{ mergeVersionLabel(row) }}</template>
+              <el-option v-if="!row.merge_release_version_id && row.merge_major_version_id"
+                         :value="`legacy:${row.merge_major_version_id}`" :label="`历史大版本：${row.merge_major_version}`" disabled />
+              <el-option v-if="row.merge_release_version_id && !releaseVersions.some(v => v.id === row.merge_release_version_id)"
+                         :value="row.merge_release_version_id" :label="row.merge_version" disabled />
+              <el-option-group v-for="group in releaseVersionGroups" :key="group.key" :label="group.label">
+                <el-option v-for="version in group.items" :key="version.id" :label="version.title ? `${version.version_no} · ${version.title}` : version.version_no" :value="version.id" />
+              </el-option-group>
             </el-select>
           </template>
         </el-table-column>
@@ -259,8 +266,10 @@
           <el-input v-model="createForm.progress_note" type="textarea" :rows="2" placeholder="选填" />
         </el-form-item>
         <el-form-item label="合入版本">
-          <el-select v-model="createForm.merge_major_version_id" clearable filterable placeholder="选择大版本" style="width:100%">
-            <el-option v-for="version in majorVersions" :key="version.id" :label="version.label" :value="version.id" />
+          <el-select v-model="createForm.merge_release_version_id" clearable filterable placeholder="选择发布版本" style="width:100%">
+            <el-option-group v-for="group in releaseVersionGroups" :key="group.key" :label="group.label">
+                <el-option v-for="version in group.items" :key="version.id" :label="version.title ? `${version.version_no} · ${version.title}` : version.version_no" :value="version.id" />
+              </el-option-group>
           </el-select>
         </el-form-item>
       </el-form>
@@ -429,7 +438,21 @@ const DateCell = defineComponent({
 const users = ref([])
 const customers = ref([])
 const groups = ref([])
-const majorVersions = ref([])
+const releaseVersions = ref([])
+const releaseVersionGroups = computed(() => {
+  const groups = new Map()
+  for (const version of releaseVersions.value) {
+    const key = version.major_version_id
+    if (!groups.has(key)) groups.set(key, { key, label: [version.project_name, version.major_version_no].filter(Boolean).join(' · '), items: [] })
+    groups.get(key).items.push(version)
+  }
+  return [...groups.values()]
+})
+function mergeVersionLabel(row) {
+  if (!row.merge_release_version_id) return row.merge_major_version_id ? `历史大版本：${row.merge_major_version}` : ''
+  const version = releaseVersions.value.find(v => v.id === row.merge_release_version_id)
+  return version ? (version.title ? `${version.version_no} · ${version.title}` : version.version_no) : row.merge_version
+}
 const exporting = ref(false)
 const importing = ref(false)
 // 默认只看未闭环：这张表是用来推问题的，已闭环的是历史，勾上才显示。
@@ -459,7 +482,7 @@ const machineCache = new Map()
 
 function defaultCreateForm() {
   return {
-    merge_major_version_id: null,
+    merge_release_version_id: null,
     customer_id: null,
     machine_status_id: null,
     kind: 'issue',
@@ -787,13 +810,13 @@ onMounted(async () => {
     userApi.options({ only_can_login: true }),
     customerApi.list(),
     resourceGroupApi.list({ kind: 'pl' }),
-    majorVersionApi.all(),
+    majorVersionApi.allReleaseVersions(),
   ])
   if (u.status === 'fulfilled') users.value = u.value.data
   if (c.status === 'fulfilled') customers.value = c.value.data
   if (g.status === 'fulfilled') groups.value = g.value.data
-  if (v.status === 'fulfilled') majorVersions.value = v.value.data
-  else ElMessage.error(apiError(v.reason, '加载合入大版本选项失败'))
+  if (v.status === 'fulfilled') releaseVersions.value = v.value.data
+  else ElMessage.error(apiError(v.reason, '加载合入发布版本选项失败'))
   // 已有缓存 → 秒显 + 后台静默刷新；否则首次加载
   if (customerIssues.loaded) refreshIssues()
   else await ensureIssues()
@@ -803,7 +826,8 @@ onMounted(async () => {
 let activatedOnce = false
 onActivated(() => {
   if (!activatedOnce) { activatedOnce = true; return }  // 首次激活由 onMounted 负责
-  majorVersionApi.all().then(({ data }) => { majorVersions.value = data }).catch(() => {})
+  majorVersionApi.allReleaseVersions().then(({ data }) => { releaseVersions.value = data })
+    .catch(e => ElMessage.error(apiError(e, '加载合入发布版本选项失败')))
   refreshIssues()
 })
 </script>

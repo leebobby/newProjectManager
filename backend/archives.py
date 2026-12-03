@@ -128,6 +128,8 @@ def build_customer(db: Session, customer_id: int) -> Optional[dict]:
             machine=(m.machine_id if m else "") or "",
             owner=names.get(r.owner_user_id) or (r.owner_name or ""),
             group=groups.get(r.group_id) or (r.owner_group or ""),
+            merge_release_version_id=r.merge_release_version_id,
+            merge_version=r.merge_version_label,
             merge_major_version_id=r.merge_major_version_id,
             merge_major_version=((f'{major.project.name} · {major.version_no}' if major.project else major.version_no)
                                  if major else ''),
@@ -373,7 +375,7 @@ def _render_customer_html(payload: dict) -> str:
         [[r.get("machine"), _KIND_LABEL.get(r.get("kind"), r.get("kind")),
           r.get("description"), r.get("progress_note"), r.get("owner"), r.get("group"),
           r.get("urgency"), r.get("raised_at"), r.get("due_date"), r.get("closed_at"),
-          r.get("status"), r.get('merge_major_version', '')] for r in rows])
+          r.get("status"), r.get('merge_version', r.get('merge_major_version', ''))] for r in rows])
 
 
 def _render_hardware_html(payload: dict) -> str:

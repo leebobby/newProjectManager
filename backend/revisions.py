@@ -121,7 +121,7 @@ TRACKED: Dict[str, dict] = {
         "label": "客户面问题条目",
         "model": models.CustomerIssue,
         "fields": ("description", "progress_note", "urgency", "status",
-                   "due_date", "closed_at", "issue_ref", "owner_name", "merge_major_version_id"),
+                   "due_date", "closed_at", "issue_ref", "owner_name", "merge_major_version_id", "merge_release_version_id"),
         "scope": lambda o: f"customer:{o.customer_id or 0}",
         "title": lambda o: _head(o.description),
     },
@@ -156,7 +156,8 @@ _LABELS = {
     ("customer_issue", "urgency"): "紧急程度",
     ("customer_issue", "status"): "状态",
     ("customer_issue", "owner_name"): "责任人",
-    ("customer_issue", "merge_major_version_id"): "合入大版本",
+    ("customer_issue", "merge_major_version_id"): "历史合入大版本",
+    ("customer_issue", "merge_release_version_id"): "合入发布版本",
     ("special_task", "workload"): "工作量（人天）",
     ("hardware_issue", "machine_cells_json"): "各机台清零状态",
 }
