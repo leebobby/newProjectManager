@@ -2,6 +2,10 @@
 
 基于 **FastAPI + SQLite + Vue 3 + Element Plus** 搭建的前后端分离项目管理系统。
 
+## 安装与升级
+
+[下载部署包（含已构建前端）](packages/project-manager-deploy.zip) 并解压。Windows 11 在管理员终端运行 `install.cmd`，openEuler 22.03 LTS SP3 运行 `sudo bash install.sh`。升级时在新版包中运行对应的 `upgrade.cmd` 或 `upgrade.sh`。内网依赖源、同机多实例和旧系统迁移见[部署说明](deploy/使用说明.md)。
+
 ## 目录结构
 
 ```
