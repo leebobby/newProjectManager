@@ -172,7 +172,13 @@ def stage(path, source_url):
                "npm_config_audit": "false", "npm_config_fund": "false"}
         if ca:
             env["NODE_EXTRA_CA_CERTS"] = ca
-        run(npm, "ci", "--omit=dev", cwd=build, env=env)
+        try:
+            run(npm, "ci", "--omit=dev", cwd=build, env=env)
+        except subprocess.CalledProcessError:
+            # package.json 与 package-lock.json 不同步时 npm ci 直接拒绝（EUSAGE）。
+            # 构建目录是临时副本，退回 npm install：仍优先沿用 lockfile 中的版本，只补齐缺失项。
+            print("npm ci 失败（可能是 package-lock.json 与 package.json 不同步），改用 npm install 重试……")
+            run(npm, "install", "--omit=dev", "--no-save", cwd=build, env=env)
         run(npm, "run", "build", cwd=build, env=env)
         dist = build / "dist"
     shutil.copytree(dist, path / "dist")
