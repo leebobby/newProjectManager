@@ -45,6 +45,20 @@ test('A 图完整展示超过 150 项任务，层级与缩放不裁掉页面或�
     await expect(tasks.last()).toContainText(finalName)
     await expect(tasks.last().locator('text').first()).toHaveText('2.80 ' + finalName)
     const viewport = chart.getByRole('region', { name: 'A 图完整内容' })
+    const dialog = page.locator('.wbs-a-dialog')
+    // 全屏弹窗和绘图区都要随窗口伸展，不能只扩大外框、内部仍固定为 64vh。
+    for (const size of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+      await page.setViewportSize(size)
+      await expect.poll(async () => {
+        const bounds = await dialog.boundingBox()
+        return bounds && Math.max(Math.abs(bounds.x), Math.abs(bounds.y),
+          Math.abs(bounds.width - size.width), Math.abs(bounds.height - size.height))
+      }).toBeLessThan(2)
+      await expect.poll(async () => (await viewport.boundingBox())?.height || 0).toBeGreaterThan(size.height * 0.7)
+      await expect(dialog.locator('.el-dialog__headerbtn')).toBeInViewport()
+      await expect(dialog.locator('.el-dialog__footer')).toBeInViewport()
+      await expect(chart.getByRole('button', { name: '导出 SVG', exact: true })).toBeInViewport()
+    }
     expect(await viewport.evaluate(el => el.scrollHeight > el.clientHeight)).toBeTruthy()
     expect(await viewport.evaluate(el => el.scrollWidth > el.clientWidth)).toBeTruthy()
     await viewport.evaluate(el => el.scrollTo(el.scrollWidth, el.scrollHeight))
@@ -91,7 +105,14 @@ test('A 图完整展示超过 150 项任务，层级与缩放不裁掉页面或�
     await expect(tasks).toHaveCount(162)
     await chart.getByRole('button', { name: '舒适展开', exact: true }).click()
     await expect(chart.locator('.wt-svg')).toHaveAttribute('width', String(spec.width))
-    await chart.screenshot({ path: testInfo.outputPath('complete-preview.png') })
+    await viewport.evaluate(el => el.scrollTo(0, 0))
+    await expect(tasks.first()).toBeInViewport()
+    await dialog.screenshot({ path: testInfo.outputPath('complete-preview.png') })
+    await dialog.locator('.el-dialog__headerbtn').click()
+    await expect(dialog).toBeHidden()
+    await page.getByRole('button', { name: '预览 A 图', exact: true }).click()
+    await expect(page.locator('.wt-task-box')).toHaveCount(162)
+    await expect(dialog).toHaveClass(/is-fullscreen/)
   } finally {
     if (plan) await page.request.delete(`/api/wbs/plans/${plan.id}`, { headers })
     await page.request.delete(`/api/specials/${special.id}`, { headers })

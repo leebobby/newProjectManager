@@ -188,16 +188,14 @@
 
       <!-- A 图：一根真日期横轴 + 大框套中框套小框。导出的 Excel 第 3 页是同一张图
            （版面在服务端算，两处共用一份），所以这儿看到什么样，导出就是什么样 -->
-      <el-dialog v-model="timelineOn" title="A 图（时间轴嵌套框图）" width="94%" top="4vh"
-                 destroy-on-close>
-        <WbsTimeline v-if="timelineOn" :plan-id="route.params.id"
+      <el-dialog v-model="timelineOn" title="A 图（时间轴嵌套框图）" class="wbs-a-dialog"
+                 fullscreen append-to-body destroy-on-close>
+        <WbsTimeline v-if="timelineOn" :plan-id="route.params.id" fullscreen
                      :max-depth="exportDepth || null" :depth-options="depthOptions"
                      @update:max-depth="exportDepth = $event"
                      v-model:dependency-mode="dependencyMode" @view-change="timelineView = $event" />
         <template #footer>
-          <span class="dlg-foot">导出的 Excel 第 3 页就是这张图；上面那个「导出到第几层」
-            同时管表、调试框图和这张 A 图——各裁各的话同一个「到第 2 层」在表里是 8 行、
-            图上是 11 个框。</span>
+          <span class="dlg-foot">层级设置同时用于表格、调试框图和 A 图；导出的 Excel 第 3 页为 A 图。</span>
         </template>
       </el-dialog>
 
@@ -632,4 +630,24 @@ onMounted(load)
 .risk-fields :deep(.el-date-editor), .risk-fields :deep(.el-autocomplete) { width: 100%; }
 .legacy-detail { margin-bottom: 16px; white-space: pre-wrap; }
 @media (max-width: 600px) { .risk-fields { grid-template-columns: 1fr; } }
+</style>
+
+<style>
+/* 弹窗挂到 body，独立约束头部和绘图区，避免外层页面布局压缩预览。 */
+.wbs-a-dialog.is-fullscreen {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.wbs-a-dialog > .el-dialog__header,
+.wbs-a-dialog > .el-dialog__footer { flex-shrink: 0; }
+.wbs-a-dialog > .el-dialog__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
 </style>

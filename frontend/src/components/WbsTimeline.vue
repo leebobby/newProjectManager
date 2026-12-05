@@ -1,5 +1,5 @@
 <template>
-  <div ref="wrapRef" class="wt-wrap" v-loading="loading">
+  <div ref="wrapRef" class="wt-wrap" :class="{ 'wt-fullscreen': fullscreen }" v-loading="loading">
     <div class="wt-bar">
       <span class="wt-hint">
         横轴是<b>真日期</b>；任务编号、名称和进度直接写在框内，框里套的是下一层。
@@ -130,6 +130,7 @@ const props = defineProps({
   maxDepth: { type: [String, Number], default: null },
   dependencyMode: { type: String, default: 'arrows' },
   depthOptions: { type: Array, default: () => [{ value: 0 }] },
+  fullscreen: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:dependencyMode', 'update:maxDepth', 'view-change'])
 
@@ -228,6 +229,11 @@ async function onExport(kind) {
 .wt-grow { flex: 1 1 auto; }
 /* 图比屏幕宽是常态，让它自己横向滚，别让整页跟着横向滚 */
 .wt-scroll { overflow: auto; max-height: 64vh; border: 1px solid #ebeef5; border-radius: 6px; }
+.wt-fullscreen { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.wt-fullscreen .wt-scroll { flex: 1; min-height: 0; max-height: none; }
+.wt-fullscreen > .wt-bar,
+.wt-fullscreen > .wt-count,
+.wt-fullscreen > .wt-note { flex-shrink: 0; }
 .wt-svg { display: block; max-width: none; flex-shrink: 0; }
 .wt-sticky-axis { display: block; position: sticky; top: 0; z-index: 2; max-width: none; }
 .wt-count { color: #909399; font-size: 12px; margin-bottom: 6px; }
