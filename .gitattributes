@@ -3,3 +3,4 @@
 /install.sh text eol=lf
 /upgrade.sh text eol=lf
 /deploy/*.sh text eol=lf
+/deploy/*.ps1 text eol=lf
