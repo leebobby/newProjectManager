@@ -1,4 +1,4 @@
-"""Install or upgrade a named instance. Run through the OS launchers."""
+"""Install, upgrade, or uninstall a named instance. Run through the OS launchers."""
 import ctypes
 import getpass
 import json
@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ BASE = Path(os.environ["ProgramData"]) / "ProjectManagerInstances" if WINDOWS el
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 CODE_DIRS = ("alembic", "routers", "scripts")
 CODE_FILES = ("requirements.txt", "config.example.json", "alembic.ini")
+TEST_ONLY_PACKAGES = {"pytest", "httpx"}
 
 
 def run(*args, **kw):
@@ -51,6 +53,24 @@ def port_free(port):
         sock.bind(("0.0.0.0", port))
 
 
+def service_running(name):
+    if WINDOWS:
+        res = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "$t = Get-ScheduledTask -TaskName $env:PM_TASK -ErrorAction SilentlyContinue; "
+             "if ($t -and $t.State -eq 'Running') { exit 0 } else { exit 1 }"],
+            env={**os.environ, "PM_TASK": name},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return res.returncode == 0
+    return subprocess.run(
+        ["systemctl", "is-active", "--quiet", name],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
 def healthy(cfg):
     try:
         with HTTP.open(f"http://127.0.0.1:{cfg['port']}/api/health", timeout=2) as resp:
@@ -59,14 +79,69 @@ def healthy(cfg):
         return False
 
 
-def wait_ready(cfg):
-    for _ in range(60):
-        if healthy(cfg):
-            with HTTP.open(f"http://127.0.0.1:{cfg['port']}/", timeout=3) as resp:
-                if b'id="app"' in resp.read(32768):
-                    return
+def wait_ready(name, cfg, timeout_sec=120):
+    for _ in range(timeout_sec):
+        if service_running(name) and healthy(cfg):
+            try:
+                with HTTP.open(f"http://127.0.0.1:{cfg['port']}/", timeout=3) as resp:
+                    if b'id="app"' in resp.read(32768) and service_running(name):
+                        return
+            except (ValueError, OSError):
+                pass
         time.sleep(1)
     raise RuntimeError("服务未就绪，请检查运行日志")
+
+
+def runtime_requirements(req_path):
+    """生成生产运行期依赖列表：剔除仅测试用的包，并将 uvicorn[standard] 收窄为纯 Python uvicorn。"""
+    lines = []
+    for raw in req_path.read_text(encoding="utf-8").splitlines():
+        spec = raw.split("#", 1)[0].strip()
+        if not spec:
+            continue
+        pkg_name = re.split(r"[<>=!~\[\s]", spec, maxsplit=1)[0].lower()
+        if pkg_name in TEST_ONLY_PACKAGES:
+            continue
+        if spec.lower().startswith("uvicorn[standard]"):
+            spec = "uvicorn" + spec[len("uvicorn[standard]"):]
+        lines.append(spec)
+    return lines
+
+
+def rewrite_npm_lock_registry(lock_path, registry):
+    if not lock_path.is_file():
+        return
+    prefix = registry.rstrip("/") + "/"
+    text = lock_path.read_text(encoding="utf-8")
+    lock_path.write_text(text.replace("https://registry.npmjs.org/", prefix), encoding="utf-8")
+
+
+def build_pip_command(source_url, ca=None):
+    if Path(source_url).is_dir():
+        options = ["--no-index", "--find-links", str(Path(source_url).resolve())]
+    elif source_url.startswith(("https://", "http://")):
+        parsed = urllib.parse.urlsplit(source_url)
+        if not parsed.hostname:
+            raise ValueError("依赖源 URL 无效。")
+        options = ["--index-url", source_url]
+        if parsed.scheme == "http":
+            options.extend(["--trusted-host", parsed.hostname])
+        if ca:
+            options.extend(["--cert", ca])
+    else:
+        raise ValueError("请填写内网 PyPI simple 地址，或已有 wheelhouse 目录。")
+
+    # 清理与 --target 冲突的环境变量，同时保留全局 pip.conf / pip.ini 中的私有 CA 与 trusted-host 配置。
+    env = dict(os.environ)
+    for conflict_key in ("PIP_USER", "PIP_REQUIRE_VIRTUALENV", "PIP_TARGET", "PIP_PREFIX"):
+        env.pop(conflict_key, None)
+    env["PIP_NO_INPUT"] = "1"
+    env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    if ca:
+        env["PIP_CERT"] = ca
+        env["REQUESTS_CA_BUNDLE"] = ca
+        env["SSL_CERT_FILE"] = ca
+    return options, env
 
 
 def stage(path, source_url):
@@ -91,7 +166,8 @@ def stage(path, source_url):
         build = path / "build"
         shutil.copytree(SOURCE / "frontend", build, ignore=shutil.ignore_patterns(
             "node_modules", "dist", "test-results", "playwright-report", ".env*", ".npmrc"))
-        # 通过环境传入 registry，Windows 不把输入拼进 cmd 命令行。
+        # 兼容 npm < 9.8（不支持 replace-registry-host）与新版 npm，在临时构建目录重写 lockfile tarball 源。
+        rewrite_npm_lock_registry(build / "package-lock.json", registry)
         env = {**os.environ, "npm_config_registry": registry, "npm_config_replace_registry_host": "always",
                "npm_config_audit": "false", "npm_config_fund": "false"}
         if ca:
@@ -103,32 +179,43 @@ def stage(path, source_url):
     if (path / "build").exists():
         shutil.rmtree(path / "build")
     shutil.copyfile(SOURCE / "deploy/serve.py", path / "serve.py")
+    if (SOURCE / "deploy/run_script.py").is_file():
+        shutil.copyfile(SOURCE / "deploy/run_script.py", path / "run_script.py")
     # 只复制程序清单中的文件。现场数据在升级切换时从停服后的实例单独复制。
     files = sorted(p.relative_to(backend).as_posix() for p in backend.rglob("*") if p.is_file())
     write_json(path / "code.json", files)
-    if Path(source_url).is_dir():
-        options = ["--no-index", "--find-links", str(Path(source_url).resolve())]
-    elif source_url.startswith(("https://", "http://")):
-        options = ["--index-url", source_url]
-        if ca:
-            options.extend(["--cert", ca])
-    else:
-        raise ValueError("请填写内网 PyPI simple 地址，或已有 wheelhouse 目录。")
-    run(sys.executable, "-m", "pip", "--isolated", "--disable-pip-version-check", "install",
-        *options, "--target", path / "packages", "-r", backend / "requirements.txt",
-        env={**os.environ, "REQUESTS_CA_BUNDLE": ca} if ca else None)
+
+    options, pip_env = build_pip_command(source_url, ca)
+    req_runtime = path / ".runtime-requirements.txt"
+    req_runtime.write_text("\n".join(runtime_requirements(backend / "requirements.txt")) + "\n", encoding="utf-8")
+    try:
+        run(sys.executable, "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
+            *options, "--target", path / "packages", "-r", req_runtime, env=pip_env)
+    finally:
+        req_runtime.unlink(missing_ok=True)
 
 
-def copy_state(old, new):
-    owned = set(json.loads((old / "code.json").read_text(encoding="utf-8")))
-    backend = old / "backend"
-    for directory, dirs, files in os.walk(backend):
+def check_no_links(folder):
+    if not folder.exists():
+        return
+    info_root = folder.lstat()
+    if stat.S_ISLNK(info_root.st_mode) or getattr(info_root, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise RuntimeError(f"实例数据含外部链接，请先改为普通文件或目录：{folder}")
+    for directory, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         for entry in [*dirs, *files]:
             item = Path(directory) / entry
             info = item.lstat()
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                 raise RuntimeError(f"实例数据含外部链接，请先改为普通文件或目录：{item}")
+
+
+def copy_state(old, new):
+    owned = set(json.loads((old / "code.json").read_text(encoding="utf-8")))
+    backend = old / "backend"
+    check_no_links(backend)
+    for directory, dirs, files in os.walk(backend):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
         for name in files:
             src = Path(directory) / name
             rel = src.relative_to(backend)
@@ -140,19 +227,35 @@ def copy_state(old, new):
                 shutil.copy2(src, dest)
 
 
+def _open_readonly_sqlite(db_path):
+    try:
+        return sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
+    except (ValueError, sqlite3.OperationalError):
+        return sqlite3.connect(db_path)
+
+
 def import_snapshot(source, backend):
     # 由操作者提供已停服备份；附件与数据库需属于同一批次。
+    if not source.is_dir():
+        raise ValueError(f"备份目录不存在：{source}")
     if not (source / "app.db").is_file():
         raise ValueError("备份目录缺少 app.db")
-    cfg = json.loads((source / "config.json").read_text(encoding="utf-8"))
+    # 兼容未在页面保存过 config.json（一直沿用 config.example.json）的旧实例。
+    cfg_src = source / "config.json"
+    if not cfg_src.is_file():
+        cfg_src = backend / "config.example.json"
+    cfg = json.loads(cfg_src.read_text(encoding="utf-8"))
     cfg["issue_snapshot_enabled"] = False
     write_json(backend / "config.json", cfg)
-    with sqlite3.connect((source / "app.db").as_uri() + "?mode=ro", uri=True) as old:
+    with _open_readonly_sqlite(source / "app.db") as old:
         with sqlite3.connect(backend / "app.db") as new:
             old.backup(new)
     for name in ("uploads", "data"):
-        if (source / name).is_dir():
-            shutil.copytree(source / name, backend / name)
+        sub = source / name
+        if sub.exists():
+            check_no_links(sub)
+            if sub.is_dir():
+                shutil.copytree(sub, backend / name)
 
 
 def service(name, action):
@@ -161,11 +264,28 @@ def service(name, action):
                "remove": "Unregister-ScheduledTask -Confirm:$false"}[action]
         ps(cmd + " -TaskName $env:PM_TASK", PM_TASK=name)
     elif action == "remove":
-        run("systemctl", "disable", name)
-        Path(f"/etc/systemd/system/{name}.service").unlink()
+        subprocess.run(["systemctl", "disable", name], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        Path(f"/etc/systemd/system/{name}.service").unlink(missing_ok=True)
         run("systemctl", "daemon-reload")
     else:
         run("systemctl", action, name)
+
+
+def ensure_system_user(name):
+    import grp
+    import pwd
+    try:
+        pwd.getpwnam(name)
+        return False
+    except KeyError:
+        pass
+    try:
+        grp.getgrnam(name)
+        group_args = ["-g", name]
+    except KeyError:
+        group_args = ["--user-group"]
+    run("useradd", "--system", *group_args, "--no-create-home", "--shell", "/sbin/nologin", name)
+    return True
 
 
 def register(root, name):
@@ -175,12 +295,11 @@ $a=New-ScheduledTaskAction -Execute $env:PM_PY -Argument ('-I "'+$env:PM_ENTRY+'
 $t=New-ScheduledTaskTrigger -AtStartup
 $p=New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount
 $s=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName $env:PM_TASK -Action $a -Trigger $t -Principal $p -Settings $s | Out-Null
+Register-ScheduledTask -TaskName $env:PM_TASK -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null
 """, PM_PY=sys.executable, PM_TASK=name, PM_ENTRY=str(root / "app/serve.py"))
     else:
         unit = Path(f"/etc/systemd/system/{name}.service")
-        with unit.open("x") as f:
-            f.write(f"""[Unit]
+        unit.write_text(f"""[Unit]
 Description=Project Manager {name}
 After=network.target
 [Service]
@@ -193,7 +312,8 @@ RestartSec=5
 UMask=0077
 [Install]
 WantedBy=multi-user.target
-""")
+""", encoding="utf-8")
+        unit.chmod(0o644)
         run("systemctl", "daemon-reload")
         run("systemctl", "enable", name)
 
@@ -204,13 +324,14 @@ def permissions(root, name, path):
         for folder in (path / "backend", root / "logs"):
             run("icacls", folder, "/grant", "*S-1-5-19:(OI)(CI)M", "/T", "/Q", stdout=subprocess.DEVNULL)
     else:
-        run("chgrp", "-R", name, path, root / "logs", root / "secret", root / "instance.json")
+        meta_files = [p for p in (root / "secret", root / "instance.json", root / "env.json") if p.exists()]
+        run("chgrp", "-R", name, path, root / "logs", *meta_files)
         run("chmod", "-R", "g+rX,o-rwx", path)
         run("chown", "-R", name, path / "backend", root / "logs")
-        run("chmod", "640", root / "secret", root / "instance.json")
+        run("chmod", "640", *meta_files)
 
 
-def configure(root, name):
+def configure(identifier):
     port = int(answer("访问端口", "8081"))
     if not 1024 <= port <= 65535:
         raise ValueError("请输入 1024 到 65535 的端口")
@@ -221,7 +342,7 @@ def configure(root, name):
     legacy = answer("迁入旧系统时填写已停服备份的 backend 目录，全新部署直接回车")
     if legacy:
         return {"host": host, "port": port}, "", "", Path(legacy).resolve()
-    title = answer("项目显示名称", name)
+    title = answer("项目显示名称", identifier)
     password = getpass.getpass("新实例 admin 密码（至少 8 位）：")
     if len(password) < 8 or len(password.encode()) > 72 or password != getpass.getpass("再次输入密码："):
         raise ValueError("密码长度无效或两次不一致（最多 72 个 UTF-8 字节）")
@@ -231,20 +352,62 @@ def configure(root, name):
 def stop_and_wait(name, cfg):
     service(name, "stop")
     for _ in range(30):
+        if not service_running(name):
+            try:
+                port_free(cfg["port"])
+                return
+            except OSError:
+                pass
+        time.sleep(1)
+    raise RuntimeError("原服务进程或端口尚未释放，请检查服务状态")
+
+
+def rename_dir(src, dst):
+    for attempt in range(10):
         try:
-            port_free(cfg["port"])
+            src.rename(dst)
             return
-        except OSError:
-            time.sleep(1)
-    raise RuntimeError("原服务端口尚未释放，请检查服务状态")
+        except PermissionError:
+            if not WINDOWS or attempt == 9:
+                raise
+            time.sleep(0.5)
+
+
+def warn_selinux_proxy_if_needed(cfg):
+    if WINDOWS or cfg.get("host") != "127.0.0.1":
+        return
+    try:
+        enforce = Path("/sys/fs/selinux/enforce")
+        boolean = Path("/sys/fs/selinux/booleans/httpd_can_network_connect")
+        if enforce.is_file() and enforce.read_text().strip() == "1" and boolean.is_file():
+            if boolean.read_text().strip().startswith("0"):
+                print("提示：检测到 SELinux 处于 Enforcing 且 httpd_can_network_connect=0。"
+                      "若由本机 Nginx 反向代理此实例，请执行：sudo setsebool -P httpd_can_network_connect 1")
+    except OSError:
+        pass
+
+
+def uninstall_instance(root, name, cfg):
+    if not root.exists():
+        raise ValueError(f"实例目录不存在：{root}")
+    try:
+        stop_and_wait(name, cfg)
+    except Exception:
+        pass
+    try:
+        service(name, "remove")
+    except Exception:
+        pass
+    print(f"已停止并注销服务 {name}。实例数据仍保留在 {root}，确认备份后可手动删除。")
 
 
 def deploy(mode):
-    if mode not in ("install", "upgrade"):
-        raise ValueError("请选择 install 或 upgrade")
+    if mode not in ("install", "upgrade", "uninstall"):
+        raise ValueError("请选择 install、upgrade 或 uninstall")
     if not (ctypes.windll.shell32.IsUserAnAdmin() if WINDOWS else os.geteuid() == 0):
         raise ValueError("请使用管理员终端或 sudo")
-    identifier = answer("实例标识（同机多实例使用不同标识）", "project-b")
+    preset_id = os.environ.get("_PM_TARGET_ID", "")
+    identifier = preset_id or answer("实例标识（同机多实例使用不同标识）", "project-b")
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,20}", identifier):
         raise ValueError("标识须为小写字母开头，最多 21 个小写字母、数字或短横线")
     name = "aipm-" + identifier
@@ -254,13 +417,28 @@ def deploy(mode):
         raise ValueError(f"实例目录已存在：{root}。升级请使用 upgrade 入口。")
     if not new and not (root / "app/code.json").is_file():
         raise ValueError("此标识下没有本脚本管理的实例。传统部署请按原升级指南操作。")
+
+    if mode == "uninstall":
+        cfg = json.loads((root / "instance.json").read_text(encoding="utf-8"))
+        uninstall_instance(root, name, cfg)
+        return
+
     if new:
-        cfg, title, password, legacy = configure(root, identifier)
+        cfg, title, password, legacy = configure(identifier)
         cfg["python"] = sys.executable
     else:
         cfg = json.loads((root / "instance.json").read_text(encoding="utf-8"))
-        if Path(cfg["python"]).resolve() != Path(sys.executable).resolve():
-            raise ValueError(f"请使用此实例原有的 Python 解释器执行升级：{cfg['python']}")
+        recorded_py = Path(cfg["python"])
+        if recorded_py.resolve() != Path(sys.executable).resolve():
+            if os.environ.get("PM_PYTHON"):
+                raise ValueError(f"PM_PYTHON ({sys.executable}) 与此实例原有的 Python 解释器不一致：{cfg['python']}")
+            if not recorded_py.is_file() or os.environ.get("_PM_REEXEC") == "1":
+                raise ValueError(f"未找到此实例原有的 Python 解释器：{cfg['python']}")
+            print(f"自动切换至此实例原有的 Python 解释器：{recorded_py}")
+            run(recorded_py, Path(__file__).with_name("check_runtime.py"))
+            reexec_env = {**os.environ, "_PM_REEXEC": "1", "_PM_TARGET_ID": identifier}
+            sys.exit(subprocess.call([str(recorded_py), str(Path(__file__).resolve()), mode], env=reexec_env))
+
     source_url = answer("内网 PyPI simple 地址或本机 wheelhouse 路径", os.environ.get("PM_PYPI_INDEX", ""))
     if not source_url:
         raise ValueError("依赖源不能为空")
@@ -268,22 +446,26 @@ def deploy(mode):
     BASE.mkdir(parents=True, exist_ok=True)
     if WINDOWS:
         run("icacls", BASE, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-            "*S-1-5-18:(OI)(CI)F", "*S-1-5-19:RX")
+            "*S-1-5-18:(OI)(CI)F", "*S-1-5-19:RX", stdout=subprocess.DEVNULL)
     else:
         BASE.chmod(0o711)
     run_id = uuid4().hex
-    work = BASE / (".prepare-" + run_id)
+    work = (BASE if new else root) / (".prepare-" + run_id)
     live = root / "app"
     saved = root / ("backup-" + run_id)
     lock = BASE / ("." + identifier + ".lock")
     lock.mkdir()
+    root_created = False
+    user_created = False
+    registered = False
+    activated = False
     try:
         if new and root.exists():
             raise ValueError("另一个安装已完成")
         work.mkdir(mode=0o700)
         if WINDOWS:
             run("icacls", work, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-                "*S-1-5-18:(OI)(CI)F")
+                "*S-1-5-18:(OI)(CI)F", stdout=subprocess.DEVNULL)
         stage(work, source_url)
         if new:
             if legacy:
@@ -294,56 +476,79 @@ def deploy(mode):
                 write_json(work / "backend/config.json", config)
                 (work / "backend/.initial-password").write_text(password, encoding="utf-8")
             root.mkdir()
+            root_created = True
             if WINDOWS:
                 run("icacls", root, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-                    "*S-1-5-18:(OI)(CI)F", "*S-1-5-19:(OI)(CI)RX")
+                    "*S-1-5-18:(OI)(CI)F", "*S-1-5-19:(OI)(CI)RX", stdout=subprocess.DEVNULL)
             else:
-                run("useradd", "--system", "--user-group", "--no-create-home", "--shell", "/sbin/nologin", name)
+                user_created = ensure_system_user(name)
                 run("chgrp", name, root)
                 run("chmod", "750", root)
             (root / "logs").mkdir()
             write_json(root / "instance.json", cfg)
+            write_json(root / "env.json", {})
             (root / "secret").write_text(secrets.token_hex(32), encoding="ascii")
         else:
             stop_and_wait(name, cfg)
-        registered = False
-        activated = False
         try:
             if not new:
                 copy_state(live, work)
-                live.rename(saved)
-            work.rename(live)
+                rename_dir(live, saved)
+            rename_dir(work, live)
             activated = True
             permissions(root, name, live)
             if new:
                 register(root, name)
                 registered = True
             service(name, "start")
-            wait_ready(cfg)
+            wait_ready(name, cfg)
         except BaseException:
-            if activated and (not new or registered):
-                stop_and_wait(name, cfg)
-            if saved.exists():
-                if live.exists():
-                    live.rename(root / ("failed-" + run_id))
-                saved.rename(live)
-            if not new:
+            if new:
+                if registered:
+                    try:
+                        stop_and_wait(name, cfg)
+                    except Exception:
+                        pass
+                    try:
+                        service(name, "remove")
+                    except Exception:
+                        pass
+                if root_created:
+                    shutil.rmtree(root, ignore_errors=True)
+                if user_created and not WINDOWS:
+                    subprocess.run(["userdel", name], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print("首次安装未完成，已自动清理残留目录与服务注册，修复问题后可直接重新运行安装。")
+            else:
+                if activated:
+                    try:
+                        stop_and_wait(name, cfg)
+                    except Exception:
+                        pass
+                if saved.exists():
+                    if live.exists():
+                        rename_dir(live, root / ("failed-" + run_id))
+                    rename_dir(saved, live)
                 service(name, "start")
-                wait_ready(cfg)
+                wait_ready(name, cfg)
                 print("已恢复并验证升级前的服务。")
             raise
         addr = "127.0.0.1" if cfg["host"] == "127.0.0.1" else "服务器地址"
         print(f"部署完成。访问 http://{addr}:{cfg['port']}/")
         print(f"实例目录 {root}，系统服务或计划任务 {name}。")
+        warn_selinux_proxy_if_needed(cfg)
         if not new:
             print(f"升级前完整副本：{saved}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-        lock.rmdir()
+        if lock.exists():
+            try:
+                lock.rmdir()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
     try:
-        deploy(sys.argv[1])
+        deploy(sys.argv[1] if len(sys.argv) > 1 else "")
     except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         sys.exit(f"部署失败：{exc}")
