@@ -1,4 +1,5 @@
 """Install, upgrade, or uninstall a named instance. Run through the OS launchers."""
+import contextlib
 import ctypes
 import getpass
 import json
@@ -28,6 +29,33 @@ TEST_ONLY_PACKAGES = {"pytest", "httpx"}
 
 def run(*args, **kw):
     subprocess.run(list(map(str, args)), check=True, **kw)
+
+
+class Progress:
+    """部署过程打印：[步骤 n/N] xxx start / success / failed（附耗时）。"""
+
+    def __init__(self):
+        self.total = 0
+        self.index = 0
+
+    def reset(self, total):
+        self.total, self.index = total, 0
+
+    @contextlib.contextmanager
+    def step(self, title):
+        self.index += 1
+        tag = f"[步骤 {self.index}/{self.total}]" if self.total else f"[步骤 {self.index}]"
+        print(f"\n{tag} {title} start", flush=True)
+        began = time.monotonic()
+        try:
+            yield
+        except BaseException:
+            print(f"{tag} {title} failed（{time.monotonic() - began:.1f}s）", flush=True)
+            raise
+        print(f"{tag} {title} run success（{time.monotonic() - began:.1f}s）", flush=True)
+
+
+progress = Progress()
 
 
 def ps(command, **variables):
@@ -156,59 +184,65 @@ def stage(path, source_url):
     if ca:
         ca = str(Path(ca).resolve(strict=True))
     backend = path / "backend"
-    backend.mkdir(parents=True)
-    src = SOURCE / "backend"
-    for file in [*src.glob("*.py"), *(src / n for n in CODE_FILES)]:
-        shutil.copyfile(file, backend / file.name)
-    for name in CODE_DIRS:
-        shutil.copytree(src / name, backend / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    with progress.step("复制后端程序文件"):
+        backend.mkdir(parents=True)
+        src = SOURCE / "backend"
+        for file in [*src.glob("*.py"), *(src / n for n in CODE_FILES)]:
+            shutil.copyfile(file, backend / file.name)
+        for name in CODE_DIRS:
+            shutil.copytree(src / name, backend / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     dist = SOURCE / "frontend/dist"
-    if not (dist / "index.html").is_file():
-        npm = shutil.which("npm.cmd" if WINDOWS else "npm")
-        if not npm:
-            raise ValueError("源码包需要 Node.js 18+ 和 npm。请从内网安装，或使用已包含 dist 的部署包。")
-        registry = answer("内网 npm registry 地址", os.environ.get("PM_NPM_REGISTRY", ""))
-        if not registry.startswith(("http://", "https://")):
-            raise ValueError("请输入内网 npm registry 地址")
-        build = path / "build"
-        shutil.copytree(SOURCE / "frontend", build, ignore=shutil.ignore_patterns(
-            "node_modules", "dist", "test-results", "playwright-report", ".env*", ".npmrc"))
-        # 去掉 lockfile 中的 resolved，让 npm 按 registry 元数据下载。
-        # 不要设置 replace-registry-host=always：它会用完整 registry 地址（含 /npm/ 路径）
-        # 替换 tarball 地址的主机部分，拼出 .../npm/npm/xxx.tgz 导致 404。
-        rewrite_npm_lock_registry(build / "package-lock.json", registry)
-        env = {k: v for k, v in os.environ.items() if k.lower() != "npm_config_replace_registry_host"}
-        env.update({"npm_config_registry": registry, "npm_config_replace_registry_host": "never",
-                    "npm_config_audit": "false", "npm_config_fund": "false"})
-        if ca:
-            env["NODE_EXTRA_CA_CERTS"] = ca
-        try:
-            run(npm, "ci", "--omit=dev", cwd=build, env=env)
-        except subprocess.CalledProcessError:
-            # package.json 与 package-lock.json 不同步时 npm ci 直接拒绝（EUSAGE）。
-            # 构建目录是临时副本，退回 npm install：仍优先沿用 lockfile 中的版本，只补齐缺失项。
-            print("npm ci 失败（可能是 package-lock.json 与 package.json 不同步），改用 npm install 重试……")
-            run(npm, "install", "--omit=dev", "--no-save", cwd=build, env=env)
-        run(npm, "run", "build", cwd=build, env=env)
-        dist = build / "dist"
-    shutil.copytree(dist, path / "dist")
-    if (path / "build").exists():
-        shutil.rmtree(path / "build")
-    shutil.copyfile(SOURCE / "deploy/serve.py", path / "serve.py")
-    if (SOURCE / "deploy/run_script.py").is_file():
-        shutil.copyfile(SOURCE / "deploy/run_script.py", path / "run_script.py")
-    # 只复制程序清单中的文件。现场数据在升级切换时从停服后的实例单独复制。
-    files = sorted(p.relative_to(backend).as_posix() for p in backend.rglob("*") if p.is_file())
-    write_json(path / "code.json", files)
+    prebuilt = (dist / "index.html").is_file()
+    with progress.step("准备前端页面（使用包内已构建的 dist）" if prebuilt else "构建前端页面（npm 安装依赖并打包）"):
+        if not prebuilt:
+            npm = shutil.which("npm.cmd" if WINDOWS else "npm")
+            if not npm:
+                raise ValueError("源码包需要 Node.js 18+ 和 npm。请从内网安装，或使用已包含 dist 的部署包。")
+            registry = answer("内网 npm registry 地址", os.environ.get("PM_NPM_REGISTRY", ""))
+            if not registry.startswith(("http://", "https://")):
+                raise ValueError("请输入内网 npm registry 地址")
+            build = path / "build"
+            shutil.copytree(SOURCE / "frontend", build, ignore=shutil.ignore_patterns(
+                "node_modules", "dist", "test-results", "playwright-report", ".env*", ".npmrc"))
+            # 去掉 lockfile 中的 resolved，让 npm 按 registry 元数据下载。
+            # 不要设置 replace-registry-host=always：它会用完整 registry 地址（含 /npm/ 路径）
+            # 替换 tarball 地址的主机部分，拼出 .../npm/npm/xxx.tgz 导致 404。
+            rewrite_npm_lock_registry(build / "package-lock.json", registry)
+            env = {k: v for k, v in os.environ.items() if k.lower() != "npm_config_replace_registry_host"}
+            env.update({"npm_config_registry": registry, "npm_config_replace_registry_host": "never",
+                        "npm_config_audit": "false", "npm_config_fund": "false"})
+            if ca:
+                env["NODE_EXTRA_CA_CERTS"] = ca
+            print("  - npm ci --omit=dev", flush=True)
+            try:
+                run(npm, "ci", "--omit=dev", cwd=build, env=env)
+            except subprocess.CalledProcessError:
+                # package.json 与 package-lock.json 不同步时 npm ci 直接拒绝（EUSAGE）。
+                # 构建目录是临时副本，退回 npm install：仍优先沿用 lockfile 中的版本，只补齐缺失项。
+                print("  - npm ci 失败（可能是 package-lock.json 与 package.json 不同步），改用 npm install 重试……", flush=True)
+                run(npm, "install", "--omit=dev", "--no-save", cwd=build, env=env)
+            print("  - npm run build", flush=True)
+            run(npm, "run", "build", cwd=build, env=env)
+            dist = build / "dist"
+        shutil.copytree(dist, path / "dist")
+        if (path / "build").exists():
+            shutil.rmtree(path / "build")
+        shutil.copyfile(SOURCE / "deploy/serve.py", path / "serve.py")
+        if (SOURCE / "deploy/run_script.py").is_file():
+            shutil.copyfile(SOURCE / "deploy/run_script.py", path / "run_script.py")
+        # 只复制程序清单中的文件。现场数据在升级切换时从停服后的实例单独复制。
+        files = sorted(p.relative_to(backend).as_posix() for p in backend.rglob("*") if p.is_file())
+        write_json(path / "code.json", files)
 
-    options, pip_env = build_pip_command(source_url, ca)
-    req_runtime = path / ".runtime-requirements.txt"
-    req_runtime.write_text("\n".join(runtime_requirements(backend / "requirements.txt")) + "\n", encoding="utf-8")
-    try:
-        run(sys.executable, "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
-            *options, "--target", path / "packages", "-r", req_runtime, env=pip_env)
-    finally:
-        req_runtime.unlink(missing_ok=True)
+    with progress.step("安装 Python 运行依赖（pip）"):
+        options, pip_env = build_pip_command(source_url, ca)
+        req_runtime = path / ".runtime-requirements.txt"
+        req_runtime.write_text("\n".join(runtime_requirements(backend / "requirements.txt")) + "\n", encoding="utf-8")
+        try:
+            run(sys.executable, "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
+                *options, "--target", path / "packages", "-r", req_runtime, env=pip_env)
+        finally:
+            req_runtime.unlink(missing_ok=True)
 
 
 def check_no_links(folder):
@@ -378,6 +412,47 @@ def stop_and_wait(name, cfg):
     raise RuntimeError("原服务进程或端口尚未释放，请检查服务状态")
 
 
+def ask_backup_dir(identifier):
+    """询问升级前数据备份的父目录，返回本次备份的具体目录（父目录/标识-时间戳）。"""
+    default = os.environ.get("PM_BACKUP_DIR", str(BASE / "backups"))
+    parent = Path(answer("升级前数据备份目录（会在其下新建 标识-时间戳 子目录）", default)).expanduser().resolve()
+    inst = (BASE / identifier).resolve()
+    if parent == inst or inst in parent.parents:
+        raise ValueError(f"备份目录不能放在实例目录 {inst} 内部，升级失败清理时可能被一并处理")
+    target = parent / f"{identifier}-{time.strftime('%Y%m%d-%H%M%S')}"
+    if target.exists():
+        raise ValueError(f"备份目录已存在：{target}")
+    return target
+
+
+def backup_instance(root, live, target):
+    """停服后完整备份现场数据：backend 目录（数据库、附件、配置）+ 实例元数据，并校验。"""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.mkdir(mode=0o700)
+    backend = live / "backend"
+    check_no_links(backend)
+    shutil.copytree(backend, target / "backend", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for name in ("instance.json", "env.json", "secret", "app/code.json"):
+        if (root / name).is_file():
+            dest = target / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / name, dest)
+    count = sum(1 for p in backend.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
+    copied = sum(1 for p in (target / "backend").rglob("*") if p.is_file())
+    if copied != count:
+        raise RuntimeError(f"备份文件数不一致：源 {count}，备份 {copied}")
+    db = target / "backend/app.db"
+    if db.is_file():
+        with sqlite3.connect(db) as conn:
+            result = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        if result != "ok":
+            raise RuntimeError(f"备份数据库完整性校验失败：{result}")
+    write_json(target / "backup.json", {"instance": str(root), "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                        "files": copied})
+    print(f"  - 已备份 {copied} 个文件到 {target}", flush=True)
+
+
 def rename_dir(src, dst):
     for attempt in range(10):
         try:
@@ -458,6 +533,7 @@ def deploy(mode):
     source_url = answer("内网 PyPI simple 地址或本机 wheelhouse 路径", os.environ.get("PM_PYPI_INDEX", ""))
     if not source_url:
         raise ValueError("依赖源不能为空")
+    backup_target = None if new else ask_backup_dir(identifier)
     # 准备失败时可以直接重试，不触碰现有实例。
     BASE.mkdir(parents=True, exist_ok=True)
     if WINDOWS:
@@ -475,50 +551,66 @@ def deploy(mode):
     user_created = False
     registered = False
     activated = False
+    progress.reset(11)
+    print(f"\n===== 开始{'安装' if new else '升级'}实例 {identifier}（服务名 {name}）=====", flush=True)
     try:
         if new and root.exists():
             raise ValueError("另一个安装已完成")
-        work.mkdir(mode=0o700)
-        if WINDOWS:
-            run("icacls", work, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-                "*S-1-5-18:(OI)(CI)F", stdout=subprocess.DEVNULL)
+        with progress.step(f"创建临时工作目录 {work}"):
+            work.mkdir(mode=0o700)
+            if WINDOWS:
+                run("icacls", work, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
+                    "*S-1-5-18:(OI)(CI)F", stdout=subprocess.DEVNULL)
         stage(work, source_url)
         if new:
-            if legacy:
-                import_snapshot(legacy, work / "backend")
-            else:
-                config = json.loads((work / "backend/config.example.json").read_text(encoding="utf-8"))
-                config.update(project_name=title, issue_snapshot_enabled=False)
-                write_json(work / "backend/config.json", config)
-                (work / "backend/.initial-password").write_text(password, encoding="utf-8")
-            root.mkdir()
-            root_created = True
-            if WINDOWS:
-                run("icacls", root, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-                    "*S-1-5-18:(OI)(CI)F", "*S-1-5-19:(OI)(CI)RX", stdout=subprocess.DEVNULL)
-            else:
-                user_created = ensure_system_user(name)
-                run("chgrp", name, root)
-                run("chmod", "750", root)
-            (root / "logs").mkdir()
-            write_json(root / "instance.json", cfg)
-            write_json(root / "env.json", {})
-            (root / "secret").write_text(secrets.token_hex(32), encoding="ascii")
+            with progress.step("导入旧系统备份数据" if legacy else "生成实例配置与初始管理员密码"):
+                if legacy:
+                    import_snapshot(legacy, work / "backend")
+                else:
+                    config = json.loads((work / "backend/config.example.json").read_text(encoding="utf-8"))
+                    config.update(project_name=title, issue_snapshot_enabled=False)
+                    write_json(work / "backend/config.json", config)
+                    (work / "backend/.initial-password").write_text(password, encoding="utf-8")
+            with progress.step(f"创建实例目录 {root} 与运行账号"):
+                root.mkdir()
+                root_created = True
+                if WINDOWS:
+                    run("icacls", root, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
+                        "*S-1-5-18:(OI)(CI)F", "*S-1-5-19:(OI)(CI)RX", stdout=subprocess.DEVNULL)
+                else:
+                    user_created = ensure_system_user(name)
+                    run("chgrp", name, root)
+                    run("chmod", "750", root)
+                (root / "logs").mkdir()
+                write_json(root / "instance.json", cfg)
+                write_json(root / "env.json", {})
+                (root / "secret").write_text(secrets.token_hex(32), encoding="ascii")
         else:
-            stop_and_wait(name, cfg)
+            with progress.step(f"停止旧服务 {name} 并等待端口 {cfg['port']} 释放"):
+                stop_and_wait(name, cfg)
         try:
             if not new:
-                copy_state(live, work)
-                rename_dir(live, saved)
-            rename_dir(work, live)
-            activated = True
-            permissions(root, name, live)
+                with progress.step(f"备份现场数据到 {backup_target}"):
+                    backup_instance(root, live, backup_target)
+                with progress.step("迁移现场数据（数据库、附件、配置）到新版本"):
+                    copy_state(live, work)
+            with progress.step(f"切换到新版本程序目录 {live}"):
+                if not new:
+                    rename_dir(live, saved)
+                rename_dir(work, live)
+                activated = True
+            with progress.step("设置目录与文件权限"):
+                permissions(root, name, live)
             if new:
-                register(root, name)
-                registered = True
-            service(name, "start")
-            wait_ready(name, cfg)
+                with progress.step(f"注册系统服务 {name}"):
+                    register(root, name)
+                    registered = True
+            with progress.step(f"启动服务 {name}"):
+                service(name, "start")
+            with progress.step(f"健康检查（等待服务就绪，端口 {cfg['port']}）"):
+                wait_ready(name, cfg)
         except BaseException:
+            print("\n部署过程出错，开始回滚……", flush=True)
             if new:
                 if registered:
                     try:
@@ -547,13 +639,17 @@ def deploy(mode):
                 service(name, "start")
                 wait_ready(name, cfg)
                 print("已恢复并验证升级前的服务。")
+                if backup_target and backup_target.exists():
+                    print(f"升级前数据备份保留在：{backup_target}")
             raise
         addr = "127.0.0.1" if cfg["host"] == "127.0.0.1" else "服务器地址"
+        print(f"\n===== 全部 {progress.total} 个步骤完成 =====", flush=True)
         print(f"部署完成。访问 http://{addr}:{cfg['port']}/")
         print(f"实例目录 {root}，系统服务或计划任务 {name}。")
         warn_selinux_proxy_if_needed(cfg)
         if not new:
-            print(f"升级前完整副本：{saved}")
+            print(f"升级前数据备份：{backup_target}")
+            print(f"升级前完整程序副本：{saved}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
         if lock.exists():

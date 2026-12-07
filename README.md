@@ -2,9 +2,63 @@
 
 基于 **FastAPI + SQLite + Vue 3 + Element Plus** 搭建的前后端分离项目管理系统。
 
-## 安装与升级
+## 一、部署与升级
 
-[下载部署包（含已构建前端）](packages/project-manager-deploy.zip) 并解压。Windows 11 在管理员终端运行 `install.cmd`，openEuler 22.03 LTS SP3 运行 `sudo bash install.sh`。升级时在新版包中运行对应的 `upgrade.cmd` 或 `upgrade.sh`。内网依赖源、同机多实例和旧系统迁移见[部署说明](deploy/使用说明.md)。
+[下载部署包（含已构建前端）](packages/project-manager-deploy.zip) 并解压。内网依赖源、同机多实例和旧系统迁移的细节见[部署说明](deploy/使用说明.md)。
+
+| 系统 | 首次部署 | 升级 |
+|---|---|---|
+| openEuler 22.03 LTS SP3 | `sudo bash install.sh` | `sudo bash upgrade.sh` |
+| Windows 11（管理员终端） | `install.cmd` | `upgrade.cmd` |
+
+脚本执行时每一步都会打印 `[步骤 n/N] xxx start` 和 `run success` / `failed`（附耗时），出错时一眼能看出卡在哪一步。
+
+### 1.1 首次部署流程
+
+运行前准备：Python 3、内网 PyPI 地址（或本机 wheelhouse 目录）；若部署包里没有 `frontend/dist`，还需 Node.js 18+ 和内网 npm 源地址。
+
+脚本会依次询问：实例标识、访问端口、监听地址、旧系统备份目录（全新部署直接回车）、项目名称、admin 密码、依赖源地址。然后执行：
+
+1. 创建临时工作目录
+2. 复制后端程序文件
+3. 准备前端页面（有 dist 直接使用，否则 npm 安装依赖并构建）
+4. 安装 Python 运行依赖
+5. 生成实例配置与初始管理员密码（或导入旧系统备份）
+6. 创建实例目录与运行账号
+7. 切换到新版本程序目录
+8. 设置目录与文件权限
+9. 注册系统服务（Linux 为 systemd 服务 `aipm-<标识>`，Windows 为计划任务）
+10. 启动服务
+11. 健康检查
+
+失败时脚本会自动清理残留目录、服务注册和运行账号，修复问题后直接重新运行即可。
+
+### 1.2 升级流程
+
+> [!IMPORTANT]
+> 升级会先停服、**备份现场数据**，确认备份完整后才继续。备份目录由你指定（默认 `/opt/project-manager-instances/backups`，也可用环境变量 `PM_BACKUP_DIR` 预设），脚本会在其下新建 `<标识>-<时间戳>` 子目录。建议选一块空间充足、且不在实例目录内的磁盘。
+
+在**新版**部署包中运行升级脚本，脚本会依次询问：实例标识、依赖源地址、备份目录。然后执行：
+
+1. 创建临时工作目录
+2. 复制后端程序文件
+3. 准备前端页面
+4. 安装 Python 运行依赖（1–4 步只在临时目录里进行，不影响正在运行的旧版本）
+5. 停止旧服务并等待端口释放
+6. **备份现场数据**：完整复制 `backend`（数据库 `app.db`、`uploads/`、`data/`、`config.json` 等）以及 `instance.json`、`env.json`、`secret`，并校验文件数和数据库完整性（`PRAGMA integrity_check`），在备份目录写入 `backup.json` 记录
+7. 迁移现场数据到新版本
+8. 切换到新版本程序目录（旧程序目录整体改名为 `backup-<id>` 保留）
+9. 设置目录与文件权限
+10. 启动服务
+11. 健康检查
+
+第 6–11 步任一步失败，脚本会自动切回旧版本并重新启动、验证旧服务；数据备份目录始终保留。
+
+**手动恢复数据**（极端情况下使用）：先停服务 `sudo systemctl stop aipm-<标识>`，然后把备份目录下的 `backend/` 内容覆盖到 `/opt/project-manager-instances/<标识>/app/backend/`，再启动服务。
+
+### 1.3 卸载
+
+运行 `sudo bash deploy/bootstrap.sh uninstall`，只停止并注销服务，实例数据保留在原目录，确认备份后可手动删除。
 
 ## 目录结构
 
