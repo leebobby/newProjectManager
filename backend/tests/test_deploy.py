@@ -62,11 +62,13 @@ def test_rewrite_npm_lock_registry(tmp_path):
     manage = _load_deploy_module("manage")
     lock = tmp_path / "package-lock.json"
     lock.write_text(
-        '{"packages":{"a":{"resolved":"https://registry.npmjs.org/vue/-/vue-3.5.12.tgz"}}}',
+        '{"packages":{"a":{"resolved":"https://registry.npmjs.org/vue/-/vue-3.5.12.tgz","integrity":"sha512-x"}}}',
         encoding="utf-8",
     )
     manage.rewrite_npm_lock_registry(lock, "http://npm.intra.local:4873/repo")
-    assert "http://npm.intra.local:4873/repo/vue/-/vue-3.5.12.tgz" in lock.read_text(encoding="utf-8")
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    assert "resolved" not in data["packages"]["a"]
+    assert data["packages"]["a"]["integrity"] == "sha512-x"
 
 
 def test_import_snapshot_falls_back_when_config_json_missing(tmp_path):

@@ -109,11 +109,18 @@ def runtime_requirements(req_path):
 
 
 def rewrite_npm_lock_registry(lock_path, registry):
+    """去掉 lockfile 中的 resolved 地址，让 npm 从配置的 registry 元数据里取真实 tarball 地址。
+
+    不同内网镜像的 tarball 路径规则不一（例如带 /npm/npm/ 前缀），直接替换主机名
+    容易拼出 404 地址。integrity 保留，下载内容仍会被校验。
+    """
     if not lock_path.is_file():
         return
-    prefix = registry.rstrip("/") + "/"
-    text = lock_path.read_text(encoding="utf-8")
-    lock_path.write_text(text.replace("https://registry.npmjs.org/", prefix), encoding="utf-8")
+    data = json.loads(lock_path.read_text(encoding="utf-8"))
+    for meta in data.get("packages", {}).values():
+        if isinstance(meta, dict) and str(meta.get("resolved", "")).startswith("https://registry.npmjs.org/"):
+            meta.pop("resolved")
+    lock_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def build_pip_command(source_url, ca=None):
@@ -166,10 +173,13 @@ def stage(path, source_url):
         build = path / "build"
         shutil.copytree(SOURCE / "frontend", build, ignore=shutil.ignore_patterns(
             "node_modules", "dist", "test-results", "playwright-report", ".env*", ".npmrc"))
-        # 兼容 npm < 9.8（不支持 replace-registry-host）与新版 npm，在临时构建目录重写 lockfile tarball 源。
+        # 去掉 lockfile 中的 resolved，让 npm 按 registry 元数据下载。
+        # 不要设置 replace-registry-host=always：它会用完整 registry 地址（含 /npm/ 路径）
+        # 替换 tarball 地址的主机部分，拼出 .../npm/npm/xxx.tgz 导致 404。
         rewrite_npm_lock_registry(build / "package-lock.json", registry)
-        env = {**os.environ, "npm_config_registry": registry, "npm_config_replace_registry_host": "always",
-               "npm_config_audit": "false", "npm_config_fund": "false"}
+        env = {k: v for k, v in os.environ.items() if k.lower() != "npm_config_replace_registry_host"}
+        env.update({"npm_config_registry": registry, "npm_config_replace_registry_host": "never",
+                    "npm_config_audit": "false", "npm_config_fund": "false"})
         if ca:
             env["NODE_EXTRA_CA_CERTS"] = ca
         try:
