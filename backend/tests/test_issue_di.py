@@ -123,6 +123,7 @@ def test_snapshot_detail_reports_di_by_group_and_customer(client, admin_headers)
                    params={"project": "DIPROJ", "date": "2026-09-01"},
                    headers=admin_headers).json()
     assert d["exists"] is True
+    assert d["detail_complete"] is True
     assert d["di_total"] == 14.1
     assert d["di_by_group"] == {"控制组": 13.0, "视觉组": 1.1}
     assert d["di_by_customer"] == {"西安1号机": 13.0, "合肥2号机": 1.0}
@@ -204,3 +205,47 @@ def test_empty_snapshot_is_zero_not_missing(client, admin_headers):
     assert t["total"] == [0]
     assert t["total_di"] == [0.0]
     assert t["di_missing_dates"] == []
+
+
+@pytest.mark.parametrize('damage', ['missing', 'invalid', 'object', 'partial', 'old_di'])
+def test_incomplete_snapshot_keeps_saved_group_statistics(client, admin_headers, damage):
+    from pathlib import Path
+    from routers.issues import _snapshot_root
+    project = 'INCOMPLETE-' + damage
+    _seed_snapshot(client, project, '2026-12-01', _rows(), with_di=damage != 'old_di')
+    file = Path(_snapshot_root()) / project / '2026-12-01.json'
+    if damage in ('missing', 'old_di'):
+        file.unlink()
+    elif damage == 'invalid':
+        file.write_text('{broken', encoding='utf-8')
+    elif damage == 'object':
+        file.write_text('{}', encoding='utf-8')
+    else:
+        file.write_text(json.dumps(_rows()[:1]), encoding='utf-8')
+    response = client.get('/api/issues/snapshot-detail', headers=admin_headers,
+                          params={'project': project, 'date': '2026-12-01'})
+    assert response.status_code == 200
+    data = response.json()
+    assert data['exists'] and not data['detail_complete']
+    assert data['detail_warning']
+    assert data['total'] == 5
+    assert data['count'] == (1 if damage == 'partial' else 0)
+    groups = {row['group']: row for row in data['group_summary']}
+    assert groups['控制组']['count'] == 2
+    assert groups['视觉组']['count'] == 3
+    assert groups['控制组']['di'] == (None if damage == 'old_di' else 13)
+    trend = client.get('/api/issues/snapshot-trend', headers=admin_headers,
+                       params={'project': project}).json()
+    assert trend['total'] == [5]
+
+
+def test_empty_snapshot_distinguishes_missing_file_from_zero(client, admin_headers):
+    from routers.issues import _snapshot_root
+    _seed_snapshot(client, 'EMPTY-DETAIL', '2026-12-01', [], with_di=True)
+    params = {'project': 'EMPTY-DETAIL', 'date': '2026-12-01'}
+    assert client.get('/api/issues/snapshot-detail', headers=admin_headers, params=params).json()['detail_complete']
+    (_snapshot_root() / 'EMPTY-DETAIL/2026-12-01.json').unlink()
+    data = client.get('/api/issues/snapshot-detail', headers=admin_headers, params=params).json()
+    assert not data['detail_complete']
+    assert data['total'] == data['count'] == 0
+    assert data['group_summary'] == []

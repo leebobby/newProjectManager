@@ -50,7 +50,12 @@ export function apiError(e, fallback = '请求失败') {
     return `${fallback}：请求超时（${(e.config?.timeout || 0) / 1000 || 10} 秒内没有响应），后端可能正卡在别的活上`
   }
   const status = e?.response?.status
-  if (!status) return `${fallback}：连不上后端（${e?.message || '网络错误'}）`
+  if (!status) {
+    if (axios.isAxiosError(e) || e?.request || e?.code === 'ERR_NETWORK') {
+      return `${fallback}：连不上后端（${e?.message || '网络错误'}）`
+    }
+    return e?.message ? `${fallback}：${e.message}` : fallback
+  }
   const detail = e?.response?.data?.detail
   const tail = status >= 500 ? '，请看后端控制台的报错' : ''
   return typeof detail === 'string' && detail

@@ -90,9 +90,9 @@ const options = reactive({ version_projects: [], customers: [], specials: [], is
 const form = reactive({ title: `${appName.value}进展汇报`.slice(0, 60), presenter: auth.state.user?.full_name || '',
   sections: sections.map(s => s.key), version_project_ids: [], customer_ids: [], special_ids: [],
   issue_projects: [], issue_date: null, include_closed: false, include_inactive: false })
-const loading = ref(false), previewing = ref(false), exporting = ref(false), report = ref(null)
+const loading = ref(false), previewing = ref(false), exporting = ref(false)
 const previewOptions = ref('')
-const changed = computed(() => report.value && previewOptions.value !== JSON.stringify(form))
+const changed = computed(() => previewOptions.value && previewOptions.value !== JSON.stringify(form))
 const has = key => form.sections.includes(key)
 
 async function errorMessage(error, fallback) {
@@ -144,9 +144,8 @@ async function preview() {
   pageImages.value = []
   const payload = JSON.parse(JSON.stringify(form))
   try {
-    report.value = (await reportApi.preview(payload)).data
-    previewOptions.value = JSON.stringify(payload)
     pageImages.value = await collectWebPages(payload)
+    previewOptions.value = JSON.stringify(payload)
   } catch (error) { await errorMessage(error, '预览汇报失败') }
   finally { previewing.value = false }
 }

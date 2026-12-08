@@ -41,7 +41,20 @@
           <span v-if="detail && detail.created_at" class="muted">采集于 {{ detail.created_at }}</span>
         </div>
 
-        <template v-if="detail && detail.exists">
+        <div v-if="detail?.exists && !detailComplete" class="snapshot-summary" style="padding:16px;background:white">
+          <el-alert type="warning" :closable="false" show-icon :title="`${project} · ${detail.date}：${detail.detail_warning || '快照明细不完整'}`" />
+          <p>采集记录共 {{ detail.total }} 条，当前可读取 {{ detail.count }} 条明细。以下仅显示数据库中保存的小组合计与 DI；各组严重程度分布及原始明细暂不可用。</p>
+          <el-table v-if="detail.group_summary?.length" :data="detail.group_summary" border stripe>
+            <el-table-column prop="group" label="小组" min-width="180" />
+            <el-table-column prop="count" label="未闭环问题单" min-width="140" />
+            <el-table-column label="DI" min-width="140">
+              <template #default="{ row }">{{ fmtDI(row.di) }}</template>
+            </el-table-column>
+          </el-table>
+          <p v-else>该快照没有可用的小组汇总，仍可查看和导出历史趋势。</p>
+          <p>恢复该日期的快照明细文件，或重新采集生成当前快照后，可查看完整统计。历史趋势仍使用数据库保存的采集结果。</p>
+        </div>
+        <template v-if="detail && detail.exists && detailComplete">
           <div class="stat-row">
             <div class="stat-card" @click="openDrill({}, '全部问题单')">
               <div class="stat-num">{{ detail.count }}</div><div class="stat-label">合计</div>
@@ -166,7 +179,7 @@
             </el-tabs>
           </el-card>
         </template>
-        <el-empty v-else description="该日期无数据" />
+        <el-empty v-else-if="!detail?.exists" description="该日期无数据" />
         </template>
       </el-tab-pane>
 
@@ -487,6 +500,7 @@ const loading = ref(false)
 const snapshots = ref([])
 const selDate = ref('')
 const detail = ref(null)
+const detailComplete = computed(() => detail.value?.detail_complete ?? (detail.value?.count === detail.value?.total))
 const topTab = ref('snapshot')
 const subTab = ref('stats')
 const statsView = ref('both')
@@ -988,7 +1002,7 @@ async function doExport() {
 }
 
 // ── 加载 ─────────────────────────────────────────
-async function loadSnapshots() {
+async function loadSnapshots(strict = false) {
   loading.value = true
   try {
     const { data } = await issueApi.snapshotList(props.project)
@@ -997,11 +1011,12 @@ async function loadSnapshots() {
       if (!selDate.value || !snapshots.value.find((s) => s.date === selDate.value)) {
         selDate.value = snapshots.value[0].date
       }
-      await loadDetail()
+      await loadDetail(strict)
     } else {
       detail.value = null
     }
   } catch (e) {
+    if (strict === true) throw e
     ElMessage.error(e.response?.data?.detail || '加载失败')
   } finally {
     loading.value = false
@@ -1027,7 +1042,7 @@ async function loadTracks() {
   }
 }
 
-async function loadDetail() {
+async function loadDetail(strict = false) {
   if (!selDate.value) return
   try {
     const { data } = await issueApi.snapshotDetail(props.project, selDate.value)
@@ -1036,6 +1051,7 @@ async function loadDetail() {
     await nextTick()
     if (topTab.value === 'snapshot' && subTab.value === 'stats') renderSnapshotCharts()
   } catch (e) {
+    if (strict === true) throw e
     ElMessage.error(e.response?.data?.detail || '加载失败')
   }
 }
@@ -1051,13 +1067,14 @@ async function loadFlow() {
   }
 }
 
-async function loadTrend() {
+async function loadTrend(strict = false) {
   try {
     const { data } = await issueApi.snapshotTrend(props.project, trendDim.value)
     trend.value = data
     await nextTick()
     renderTrendChart()
   } catch (e) {
+    if (strict === true) throw e
     ElMessage.error(e.response?.data?.detail || '趋势加载失败')
   }
 }
@@ -1097,22 +1114,23 @@ async function captureIssuePages(opts = {}) {
   const old = { tab: topTab.value, sub: subTab.value, view: statsView.value, metric: trendMetric.value, date: selDate.value }
   const pages = []
   try {
-    await loadSnapshots()
+    await loadSnapshots(true)
     if (opts.issue_date) {
       const snapshot = snapshots.value.find(s => s.date <= opts.issue_date)
       if (!snapshot) throw new Error('所选截止日前没有问题单快照')
       selDate.value = snapshot.date
     }
     topTab.value = 'snapshot'; subTab.value = 'stats'; statsView.value = 'both'
-    await loadDetail()
-    if (!detail.value?.exists || detail.value.count !== detail.value.total) throw new Error('快照明细缺失，无法导出')
+    await loadDetail(true)
+    if (!detail.value?.exists) throw new Error(`${props.project} / ${selDate.value || '最新日期'} 没有问题单快照`)
     await settlePage()
     renderSnapshotCharts()
     Object.values(inst).forEach(chart => chart.setOption({ animation: false }))
     await settlePage()
-    pages.push(...await captureElement(groupBarEl.value.closest('.el-row'), props.project + ' · 各组问题单情况', true))
+    const groupElement = detailComplete.value ? groupBarEl.value?.closest('.el-row') : document.querySelector('.snapshot-summary')
+    pages.push(...await captureElement(groupElement, props.project + ' · 各组问题单情况', true))
     topTab.value = 'trend'
-    await loadTrend()
+    await loadTrend(true)
     for (const metric of ['count', 'di']) {
       trendMetric.value = metric
       await settlePage()
