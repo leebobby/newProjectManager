@@ -147,6 +147,16 @@ export const wbsApi = {
       { responseType: 'blob', params: { ...reference, ...(max_depth ? { max_depth } : {}) } }),
 }
 
+export const reportApi = {
+  pages: data => http.post('/reports/pages.pptx', data, { responseType: 'blob', timeout: 120000 }),
+  options: () => http.get('/reports/options'),
+  issues: params => http.get('/reports/issues.pptx', { params, responseType: 'blob', timeout: 120000 }),
+  risks: params => http.get('/reports/domain-risks.pptx', { params, responseType: 'blob', timeout: 120000 }),
+  domains: params => http.get('/reports/domains.pptx', { params, responseType: 'blob', timeout: 120000 }),
+  preview: data => http.post('/reports/preview', data, { timeout: 120000 }),
+  exportPptx: data => http.post('/reports/export.pptx', data, { responseType: 'blob', timeout: 120000 }),
+}
+
 export const specialApi = {
   list: (include_inactive = false) => http.get('/specials', { params: { include_inactive } }),
   create: (data) => http.post('/specials', data),

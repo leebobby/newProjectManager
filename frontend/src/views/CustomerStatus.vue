@@ -64,7 +64,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="当前进展" min-width="180">
+        <el-table-column v-if="!pptMode" label="当前进展" min-width="180">
           <template #default="{ row }">
             <el-input v-if="isEditing(row, 'customer_status')" v-model="row.customer_status"
               size="small" autofocus type="textarea" :rows="2"
@@ -95,7 +95,7 @@
         </el-table-column>
 
         <!-- ── 软件类风险和问题 ──────────────────────── -->
-        <el-table-column label="软件类风险和问题" min-width="280">
+        <el-table-column :label="pptMode ? '当前关键问题' : '软件类风险和问题'" min-width="280">
           <template #default="{ row }">
             <CustomerIssueCell
               kind="issue"
@@ -241,7 +241,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Download, Edit, Plus, Refresh, TopRight } from '@element-plus/icons-vue'
-import { configApi, customerApi, customerIssueApi, customerStatusApi, downloadBlob, hardwareIssueApi, keyFeatureApi, majorVersionApi } from '../api'
+import { configApi, customerApi, customerIssueApi, customerStatusApi, hardwareIssueApi, keyFeatureApi, majorVersionApi } from '../api'
 import { auth } from '../store/auth'
 import { customerIssues, ensureIssues, reloadIssues } from '../store/customerIssues'
 import { featureColor } from '../utils/featureStatus'
@@ -575,14 +575,8 @@ async function onVersionChange(row, value) {
 }
 
 async function onExport() {
-  try {
-    const resp = await customerStatusApi.exportPptx()
-    const ts = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
-    downloadBlob(resp.data, `customer-status-${ts}.pptx`)
-    ElMessage.success('已导出')
-  } catch (e) {
-    ElMessage.error(e.response?.data?.detail || '导出失败')
-  }
+  try { await downloadPagePpt(await captureCustomers({ include_closed: showCompleted.value }), '客户面版本与关键问题') }
+  catch (e) { ElMessage.error(e.message || '导出失败') }
 }
 
 // ── 点击客户列：跳到完整的客户详情页 ──────────────────
@@ -617,6 +611,30 @@ onMounted(async () => {
   loadCustomers()
   await load()
 })
+
+import { usePagePpt, settlePage, waitFor, captureElement, downloadPagePpt } from '../utils/pagePptExport'
+const pptMode = ref(false)
+async function captureCustomers(opts = {}) {
+  await waitFor(() => !loading.value)
+  await load()
+  await Promise.all([loadClearance(), loadFeatures()])
+  const original = { rows: list.value, edit: editMode.value, mode: tableMode.value, tab: pageTab.value, done: showCompleted.value }
+  try {
+    pageTab.value = 'overview'
+    editMode.value = false
+    tableMode.value = 'detail'
+    showCompleted.value = !!opts.include_closed
+    pptMode.value = true
+    if (opts.customer_ids?.length) list.value = list.value.filter(row => opts.customer_ids.includes(row.customer_id))
+    await settlePage()
+    return await captureElement(document.querySelector('#pane-overview .el-table'), '客户面版本与关键问题', true)
+  } finally {
+    list.value = original.rows; editMode.value = original.edit; tableMode.value = original.mode
+    pageTab.value = original.tab; showCompleted.value = original.done; pptMode.value = false
+  }
+}
+usePagePpt(captureCustomers)
+
 </script>
 
 <style scoped>

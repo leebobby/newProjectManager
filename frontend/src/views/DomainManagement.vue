@@ -1,5 +1,9 @@
 <template>
   <div class="domain-page">
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:12px">
+      <el-button :loading="pptExporting" @click="exportDomainReport(false)">导出领域进展 PPT</el-button>
+      <el-button :loading="pptExporting" @click="exportDomainReport(true)">导出风险表格 PPT</el-button>
+    </div>
     <el-tabs v-model="activeTab" class="domain-tabs">
       <!-- ===== 领域总览 ===== -->
       <el-tab-pane label="领域总览" name="overview">
@@ -570,7 +574,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Delete, Plus, QuestionFilled, Refresh } from '@element-plus/icons-vue'
-import { domainApi, resourceGroupApi, userApi } from '../api'
+import { domainApi, resourceGroupApi, userApi, apiError } from '../api'
 import { auth } from '../store/auth'
 import RichTextEditor from '../components/RichTextEditor.vue'
 import HistoryActions from '../components/HistoryActions.vue'
@@ -591,6 +595,19 @@ const STATUSES = ['OPEN', 'CLOSED', '挂起']
 // 与后端 enums.DOMAIN_LEGACY_STATUSES 一一对应；pending 是小写，别"顺手"统一成大写
 const LEGACY_STATUSES = ['OPEN', 'CLOSED', 'pending']
 
+const pptExporting = ref(false)
+async function exportDomainReport(risksOnly) {
+  pptExporting.value = true
+  try {
+    const pages = await captureDomainPage({ mode: risksOnly ? 'risks' : 'overview' })
+    await downloadPagePpt(pages, risksOnly ? '领域风险表格' : '领域进展')
+  } catch (e) {
+    if (e.response?.data instanceof Blob) {
+      try { e.response.data = JSON.parse(await e.response.data.text()) } catch { /* 使用统一错误提示。 */ }
+    }
+    ElMessage.error(apiError(e, '导出领域 PPT 失败'))
+  } finally { pptExporting.value = false }
+}
 const activeTab = ref('overview')
 const data = reactive({ iteration_label: '', rows: [], iterations: [], versions: [], projects: [] })
 const issueMeta = reactive({ available: false, file_mtime: null, note: '', source: '' })
@@ -989,6 +1006,22 @@ async function openIssues(row, overdueOnly = false) {
 }
 
 onMounted(() => { load(); loadRisks(); loadDomainOptions(); loadLegacy(); loadUserOptions() })
+
+import { usePagePpt, settlePage, waitFor, captureElement, downloadPagePpt } from '../utils/pagePptExport'
+async function captureDomainPage(opts = {}) {
+  await waitFor(() => !loading.value)
+  const tab = activeTab.value
+  try {
+    activeTab.value = opts.mode === 'risks' ? 'risks' : 'overview'
+    if (opts.mode === 'risks') await loadRisks()
+    else await load()
+    await settlePage()
+    const selector = opts.mode === 'risks' ? '#pane-risks .el-table' : '#pane-overview .el-table'
+    return await captureElement(document.querySelector(selector), opts.mode === 'risks' ? '领域风险跟踪' : '领域进展', true)
+  } finally { activeTab.value = tab }
+}
+usePagePpt(captureDomainPage)
+
 </script>
 
 <style scoped>

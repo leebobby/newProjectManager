@@ -190,7 +190,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh } from '@element-plus/icons-vue'
-import { specialApi, apiError, downloadBlob } from '../api'
+import { specialApi, apiError } from '../api'
 import RichTextEditor from '../components/RichTextEditor.vue'
 import SpecialItemDialog from '../components/SpecialItemDialog.vue'
 
@@ -330,18 +330,9 @@ const exporting = ref(false)
 
 async function onExport() {
   exporting.value = true
-  try {
-    // 导出的口径跟着页面走：勾了「显示停用」，PPT 里也带上停用的那些，
-    // 否则会出现"页面 6 行、导出 5 行"，而两边看着都对
-    const resp = await specialApi.exportOverviewPptx(includeInactive.value)
-    const ts = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
-    downloadBlob(resp.data, `special-overview-${ts}.pptx`)
-    ElMessage.success('已导出')
-  } catch (e) {
-    ElMessage.error(apiError(e, '导出失败'))
-  } finally {
-    exporting.value = false
-  }
+  try { await downloadPagePpt(await captureSpecials({ include_inactive: includeInactive.value }), '专项进展与风险') }
+  catch (e) { ElMessage.error(e.message || '导出失败') }
+  finally { exporting.value = false }
 }
 
 async function load() {
@@ -357,6 +348,22 @@ async function load() {
 }
 
 onMounted(load)
+
+import { usePagePpt, settlePage, waitFor, captureElement, downloadPagePpt } from '../utils/pagePptExport'
+async function captureSpecials(opts = {}) {
+  await waitFor(() => !loading.value)
+  const old = { rows: rows.value, inactive: includeInactive.value, expand: expandAll.value }
+  try {
+    expandAll.value = true
+    includeInactive.value = !!opts.include_inactive
+    await load()
+    if (opts.special_ids?.length) rows.value = rows.value.filter(row => opts.special_ids.includes(row.id))
+    await settlePage()
+    return await captureElement(document.querySelector('.el-main .el-table'), '专项进展与风险', true)
+  } finally { rows.value = old.rows; includeInactive.value = old.inactive; expandAll.value = old.expand }
+}
+usePagePpt(captureSpecials)
+
 </script>
 
 <style scoped>

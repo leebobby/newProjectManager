@@ -16,6 +16,12 @@ const routes = [
     meta: { title: '项目简介', icon: 'InfoFilled', group: '概览' },
   },
   {
+    path: '/reports',
+    name: 'ReportExport',
+    component: () => import('../views/ReportExport.vue'),
+    meta: { title: '汇报 PPT', icon: 'Document', group: '概览', requireAdmin: true },
+  },
+  {
     path: '/customer-status',
     name: 'CustomerStatus',
     component: () => import('../views/CustomerStatus.vue'),

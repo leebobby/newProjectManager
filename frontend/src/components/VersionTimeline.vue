@@ -28,6 +28,7 @@
         <el-option label="只看大版本" value="major" />
         <el-option label="版本" value="release" />
         <el-option label="迭代版本（B 版）" value="iteration" />
+        <el-option label="版本及 B 版本" value="all" />
       </el-select>
 
       <el-dropdown size="small" @command="onExport">
@@ -236,7 +237,7 @@ const TAIL_DAYS = 5
 const HEAD_PAD_DAYS = 14
 // 图上节点不超过这么多个就整体放大一档（泳道拉高、点变粗、字号变大）
 const SPARSE_NODE_MAX = 12
-const LEVEL_LABEL = { major: '大版本', release: '版本', iteration: '迭代版本' }
+const LEVEL_LABEL = { major: '大版本', release: '版本', iteration: '迭代版本', all: '版本及 B 版本' }
 
 // 图上非节点部分的颜色。写在这儿而不是 <style scoped> 里，模板按属性绑上去，
 // 导出的 svg 才带得走（见模板里的说明）
@@ -333,7 +334,7 @@ const layout = computed(() => {
     const relT = relTs.length ? Math.max(...relTs) : null   // 最近一次实际发布
     // 有版本节点时，各泳道在自身最后一个日期节点处收尾；空泳道才回退声明范围。
     const baseEnd = anchors.length ? Math.max(...anchors) : (ts(m.range_end) ?? startT)
-    const nodes = lv === 'major' ? [] : (lv === 'release' ? relNodes : iterNodes)
+    const nodes = lv === 'major' ? [] : (lv === 'release' ? relNodes : lv === 'all' ? [...relNodes, ...iterNodes] : iterNodes)
     nodes.sort((a, b) => a.t - b.t)
     return { m, nodes, missing, startT, baseEnd, endT: baseEnd == null ? null : baseEnd + TAIL_DAYS * 864e5, relT }
   })
@@ -565,6 +566,7 @@ async function onExport(kind) {
     exporting.value = false
   }
 }
+defineExpose({ showBuildsForPpt() { level.value = 'all'; rangeMonths.value = 0 } })
 </script>
 
 <style scoped>
