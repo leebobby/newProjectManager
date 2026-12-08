@@ -159,7 +159,9 @@ def test_failed_upgrade_restores_previous_instance(tmp_path, monkeypatch):
     live = root / "app"
     (live / "backend").mkdir(parents=True)
     (live / "backend" / "old.py").write_text("v1", encoding="utf-8")
-    (live / "backend" / "app.db").write_text("db-data", encoding="utf-8")
+    with sqlite3.connect(live / "backend" / "app.db") as conn:
+        conn.execute("CREATE TABLE preserved (value TEXT)")
+        conn.execute("INSERT INTO preserved VALUES ('db-data')")
     (live / "code.json").write_text('["old.py"]', encoding="utf-8")
     (root / "logs").mkdir()
     (root / "secret").write_text("s" * 64, encoding="ascii")
@@ -171,7 +173,7 @@ def test_failed_upgrade_restores_previous_instance(tmp_path, monkeypatch):
     monkeypatch.setattr(manage, "BASE", base)
     monkeypatch.setattr(manage, "WINDOWS", False)
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    answers = iter(["demo-a", "http://pypi.intra/simple"])
+    answers = iter(["demo-a", "http://pypi.intra/simple", str(tmp_path / "backups")])
     monkeypatch.setattr(manage, "answer", lambda label, default="": next(answers))
 
     def fake_stage(work, source_url):
@@ -196,7 +198,8 @@ def test_failed_upgrade_restores_previous_instance(tmp_path, monkeypatch):
         manage.deploy("upgrade")
 
     assert (live / "backend" / "old.py").read_text(encoding="utf-8") == "v1"
-    assert (live / "backend" / "app.db").read_text(encoding="utf-8") == "db-data"
+    with sqlite3.connect(live / "backend" / "app.db") as conn:
+        assert conn.execute("SELECT value FROM preserved").fetchone()[0] == "db-data"
     assert wait_calls["n"] == 2
 
 

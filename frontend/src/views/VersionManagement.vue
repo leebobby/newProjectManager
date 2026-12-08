@@ -14,7 +14,7 @@
     <DebugVersionPanel v-if="activeTab === 'debug'" />
 
     <template v-else>
-    <VersionTimeline v-if="majorVersions.length" :majors="majorVersions" />
+    <VersionTimeline ref="pptTimeline" v-if="majorVersions.length" :majors="majorVersions" />
 
     <el-card shadow="never">
       <div class="toolbar">
@@ -700,7 +700,42 @@ async function onDeleteIter(row) {
   }
 }
 
-onMounted(loadProjects)
+let pageInitialLoad
+onMounted(() => { pageInitialLoad = loadProjects() })
+
+import { usePagePpt, settlePage, waitFor, captureSvg } from '../utils/pagePptExport'
+const pptTimeline = ref(null)
+usePagePpt(async opts => {
+  await pageInitialLoad
+  await waitFor(() => !loading.value)
+  activeTab.value = String(opts.project_id)
+  await load()
+  majorVersions.value = majorVersions.value.slice(0, 2)
+  if (!majorVersions.value.length) throw new Error('所选项目没有版本图')
+  await settlePage()
+  pptTimeline.value?.showBuildsForPpt()
+  await settlePage()
+  const svg = pptTimeline.value?.$el.querySelector('svg.vt-svg')
+  if (!svg) throw new Error('版本图尚未生成，请检查版本计划日期')
+  const page = await captureSvg(svg, (projects.value.find(p => p.id === opts.project_id)?.name || '版本计划') + ' · 完整版本图')
+  const nodes = majorVersions.value.flatMap(m => (m.release_versions || []).flatMap(r =>
+    [{ id: r.id, tier: 'release' }, ...(r.iteration_versions || []).map(b => ({ id: b.id, tier: 'iteration' }))]))
+  const notes = []
+  for (let offset = 0; offset < nodes.length; offset += 6) {
+    const scopes = await Promise.all(nodes.slice(offset, offset + 6).map(n => majorVersionApi.requirements(n.id, n.tier)))
+    for (const response of scopes) {
+      const scope = response.data
+      notes.push(scope.version_no)
+      for (const [key, label] of [['products', '产品需求'], ['domains', '领域需求']]) {
+        notes.push(label + '：')
+        notes.push(...scope[key].map(r => [r.req_no, r.ar_no, r.title, r.owner].filter(Boolean).join(' | ')))
+      }
+    }
+  }
+  page.notes = '与网页节点悬停卡片相同的交付范围，计划关联不代表已完成合入。\n' + notes.join('\n')
+  return [page]
+})
+
 </script>
 
 <style scoped>

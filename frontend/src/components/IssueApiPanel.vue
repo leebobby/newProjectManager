@@ -17,6 +17,7 @@
         :loading="exporting"
         @click="doExport"
       >导出 Excel</el-button>
+      <el-button v-if="snapshots.length" size="small" :loading="pptExporting" @click="exportReportPpt">导出 PPT</el-button>
       <span class="muted" style="margin-left: auto">共 {{ snapshots.length }} 个历史快照</span>
     </div>
 
@@ -365,6 +366,18 @@ const props = defineProps({
 
 const isAdmin = auth.isAdmin
 const collecting = ref(false)
+const pptExporting = ref(false)
+async function exportReportPpt() {
+  pptExporting.value = true
+  try {
+    await downloadPagePpt(await captureIssuePages({ issue_date: selDate.value }), props.project + '-问题单趋势与各组情况')
+  } catch (e) {
+    if (e.response?.data instanceof Blob) {
+      try { e.response.data = JSON.parse(await e.response.data.text()) } catch { /* 使用统一错误提示。 */ }
+    }
+    ElMessage.error(apiError(e, '导出问题单 PPT 失败'))
+  } finally { pptExporting.value = false }
+}
 const exporting = ref(false)
 
 const PAL = ['#4073ba', '#67C23A', '#E6A23C', '#F56C6C', '#909399', '#8E7AD8', '#26C9C3', '#F9A825']
@@ -1078,6 +1091,44 @@ onUnmounted(() => {
   Object.values(inst).forEach((c) => c.dispose())
   window.removeEventListener('resize', onResize)
 })
+
+import { usePagePpt, settlePage, captureElement, downloadPagePpt } from '../utils/pagePptExport'
+async function captureIssuePages(opts = {}) {
+  const old = { tab: topTab.value, sub: subTab.value, view: statsView.value, metric: trendMetric.value, date: selDate.value }
+  const pages = []
+  try {
+    await loadSnapshots()
+    if (opts.issue_date) {
+      const snapshot = snapshots.value.find(s => s.date <= opts.issue_date)
+      if (!snapshot) throw new Error('所选截止日前没有问题单快照')
+      selDate.value = snapshot.date
+    }
+    topTab.value = 'snapshot'; subTab.value = 'stats'; statsView.value = 'both'
+    await loadDetail()
+    if (!detail.value?.exists || detail.value.count !== detail.value.total) throw new Error('快照明细缺失，无法导出')
+    await settlePage()
+    renderSnapshotCharts()
+    Object.values(inst).forEach(chart => chart.setOption({ animation: false }))
+    await settlePage()
+    pages.push(...await captureElement(groupBarEl.value.closest('.el-row'), props.project + ' · 各组问题单情况', true))
+    topTab.value = 'trend'
+    await loadTrend()
+    for (const metric of ['count', 'di']) {
+      trendMetric.value = metric
+      await settlePage()
+      renderTrendChart()
+      inst.trend?.setOption({ animation: false })
+      await settlePage()
+      pages.push(...await captureElement(trendEl.value, props.project + (metric === 'di' ? ' · DI 趋势' : ' · 问题单趋势')))
+    }
+    return pages
+  } finally {
+    topTab.value = old.tab; subTab.value = old.sub; statsView.value = old.view; trendMetric.value = old.metric
+    selDate.value = old.date; await settlePage(); renderActive()
+  }
+}
+usePagePpt(captureIssuePages)
+
 </script>
 
 <style scoped>

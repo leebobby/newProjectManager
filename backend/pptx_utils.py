@@ -103,8 +103,8 @@ _RULE_H_IN = 0.028                     # 标题下横线厚度
 # 全白的话眼睛横着扫一行会串到上下行去。压到这个亮度既不破坏版面、又够跟行。
 _ZEBRA = _c(brand.ZEBRA)
 
-# 中文 / 西文字体（华为优先 HarmonyOS Sans，回退微软雅黑）
-_FONT_LATIN = "HarmonyOS Sans SC"
+# 中文与西文字体统一使用微软雅黑。
+_FONT_LATIN = "微软雅黑"
 _FONT_EA = "微软雅黑"
 
 # 进展状态点灯：**给格子上底色，不是给字上色**。
@@ -224,13 +224,14 @@ def _fit_font_size(n_cols: int) -> int:
 
 
 def _paginate(rows: Sequence[Sequence[str]], widths: Sequence[float],
-              font_pt: int, header_h_in: float) -> List[List[Sequence[str]]]:
+              font_pt: int, header_h_in: float, table_height_in: float = _TABLE_H_IN,
+              balance: bool = False) -> List[List[Sequence[str]]]:
     """按**估算行高**把数据行切成若干页，每页都装得下。
 
     不是按固定条数切：客户面一行可能是 6 行文字、也可能是 1 行，
     按条数切的结果是有的页空半张、有的页照样溢出。
     """
-    budget = _TABLE_H_IN - header_h_in
+    budget = table_height_in - header_h_in
     pages: List[List[Sequence[str]]] = []
     cur: List[Sequence[str]] = []
     used = 0.0
@@ -243,6 +244,18 @@ def _paginate(rows: Sequence[Sequence[str]], widths: Sequence[float],
         used += h
     if cur:
         pages.append(cur)
+    if balance:
+        for index in range(len(pages) - 2, -1, -1):
+            left, right = pages[index], pages[index + 1]
+            left_h = sum(_row_height_in(row, widths, font_pt) for row in left)
+            right_h = sum(_row_height_in(row, widths, font_pt) for row in right)
+            while len(left) > 1:
+                move_h = _row_height_in(left[-1], widths, font_pt)
+                if right_h + move_h > budget or left_h - move_h < right_h:
+                    break
+                right.insert(0, left.pop())
+                left_h -= move_h
+                right_h += move_h
     return pages or [[]]
 
 
@@ -280,7 +293,8 @@ def _add_header(slide, title: str, subtitle: str):
     tf.text = title
     p = tf.paragraphs[0]
     p.alignment = PP_ALIGN.LEFT
-    _apply_run_font(p.runs[0], 22, True, _BRAND)
+    title_size = min(22, max(10, int(_TABLE_W_IN * 72 / max(1, _text_em_width(title)))))
+    _apply_run_font(p.runs[0], title_size, True, _BRAND)
 
     if subtitle:
         sub_box = slide.shapes.add_textbox(Inches(_MARGIN_IN), Inches(0.53),
@@ -451,6 +465,8 @@ def _add_grouped_table(
     center_cols: Optional[set] = None,
     link_cols: Optional[set] = None,
     light_cols: Optional[set] = None,
+    table_top_in: float = _TABLE_TOP_IN,
+    simple_header: bool = False,
 ):
     """在一张 slide 上画一张「父表头 + 子表头」的表。**只画一页**，分页由调用方做。
 
@@ -462,14 +478,15 @@ def _add_grouped_table(
     link_cols = link_cols or set()
     light_cols = light_cols or set()
     n_cols = len(leaf_headers)
-    n_rows = 2 + len(rows)
+    header_rows = 1 if simple_header else 2
+    n_rows = header_rows + len(rows)
 
     header_h = _row_height_in(leaf_headers, widths, font_size + 1)
     body_h = sum(_row_height_in(r, widths, font_size) for r in rows)
-    total_h = min(2 * header_h + body_h, _TABLE_H_IN)
+    total_h = min(header_rows * header_h + body_h, _TABLE_H_IN)
 
     table_shape = slide.shapes.add_table(
-        n_rows, n_cols, Inches(_MARGIN_IN), Inches(_TABLE_TOP_IN),
+        n_rows, n_cols, Inches(_MARGIN_IN), Inches(table_top_in),
         Inches(_TABLE_W_IN), Inches(total_h))
     table = table_shape.table
     _clear_table_style(table)
@@ -479,8 +496,9 @@ def _add_grouped_table(
     # 行高显式写死成估算值：不写的话 add_table 会把总高均分给每一行，
     # 短行被撑得老高，长行还是溢出，整张表看着松松垮垮
     table.rows[0].height = Inches(header_h)
-    table.rows[1].height = Inches(header_h)
-    for i, row in enumerate(rows, start=2):
+    if not simple_header:
+        table.rows[1].height = Inches(header_h)
+    for i, row in enumerate(rows, start=header_rows):
         table.rows[i].height = Inches(_row_height_in(row, widths, font_size))
 
     # ===== 父表头行 =====
@@ -507,17 +525,17 @@ def _add_grouped_table(
 
     # ===== 子表头行 =====
     for j, h in enumerate(leaf_headers):
-        _style_header_cell(table.cell(1, j), h, font_size)
+        _style_header_cell(table.cell(header_rows - 1, j), h, font_size)
 
     # 没有父分组的列：父行与子行垂直合并
     for j in range(n_cols):
-        if parent_headers[j] is None:
+        if not simple_header and parent_headers[j] is None:
             table.cell(0, j).merge(table.cell(1, j))
             _style_header_cell(table.cell(0, j), leaf_headers[j], font_size)
 
     # ===== 数据行 =====
-    for i, row in enumerate(rows, start=2):
-        zebra = (i - 2) % 2 == 1
+    for i, row in enumerate(rows, start=header_rows):
+        zebra = (i - header_rows) % 2 == 1
         # 合计行加粗 + 浅底：混在斑马纹里根本认不出来哪一行是合计
         total = bool(row) and str(row[0]).strip() in _TOTAL_LABELS
         for j, val in enumerate(row):
@@ -571,6 +589,7 @@ def _add_footer(slide, idx: int, total: int):
 
     _footer_text(slide, 10.6, 2.33, PP_ALIGN.RIGHT,
                  f"{idx} / {total}" if total > 1 else str(idx), size=9)
+    slide.shapes[-1].name = "pptx-page-number"
 
 
 def _add_empty_slide(pres, title: str, subtitle: str, note: str):
@@ -603,6 +622,12 @@ def add_table_slides(
     link_cols: Optional[set] = None,
     light_cols: Optional[set] = None,
     empty_note: str = "暂无数据",
+    font_size: Optional[int] = None,
+    table_top_in: float = _TABLE_TOP_IN,
+    table_bottom_in: float = _TABLE_BOTTOM_IN,
+    first_slide=None,
+    balance_pages: bool = False,
+    simple_header: bool = False,
 ):
     """把一批数据行铺成**若干张**幻灯片，每张都装得下。
 
@@ -617,11 +642,16 @@ def add_table_slides(
     light_cols: 这些列按**点灯**着色（红/黄/绿/灰），取值→档位走
                 `enums.light_key_of()`，配色走 `brand.LIGHT_*`——与进展状态词的
                 那套点灯不是一回事，见 brand.py 的说明。
+    font_size / table_top_in / table_bottom_in: 汇报正文可单独设定字号和可用区域。
+    first_slide: 将首个表格放入已有页，供相关短表合页；其余页仍自动创建。
+    balance_pages: 在容量允许时平衡相邻页，避免末页只剩少量记录。
+    simple_header: 无父分组时使用单层表头。
     """
     n_cols = len(leaf_headers)
     parent_headers = list(parent_headers or [None] * n_cols)
+    simple_header = simple_header and not any(parent_headers)
     widths = _norm_widths(col_ratios, n_cols)
-    font_size = _fit_font_size(n_cols)
+    font_size = font_size or _fit_font_size(n_cols)
 
     clip_cols = clip_cols or {}
     link_cols = link_cols or set()
@@ -643,21 +673,25 @@ def add_table_slides(
     # 一条长链接会把整行的估算高度顶上去，白白少排好几行
     est_rows = [[("查看" if (j in link_cols and v.startswith("http")) else v)
                  for j, v in enumerate(r)] for r in prepared]
-    sizes = [len(pg) for pg in _paginate(est_rows, widths, font_size, header_h * 2)]
+    sizes = [len(pg) for pg in _paginate(est_rows, widths, font_size, header_h * (1 if simple_header else 2),
+                                        table_bottom_in - table_top_in, balance_pages)]
     pages: List[List[str]] = []
     cursor = 0
     for n in sizes:
         pages.append(prepared[cursor:cursor + n])
         cursor += n
     for idx, page_rows in enumerate(pages, start=1):
-        slide = pres.slides.add_slide(pres.slide_layouts[6])
+        reuse = first_slide is not None and idx == 1
+        slide = first_slide if reuse else pres.slides.add_slide(pres.slide_layouts[6])
         page_sub = subtitle
         if len(pages) > 1:
             page_sub += f"   ·   第 {idx}/{len(pages)} 页"
-        _add_header(slide, title, page_sub)
+        if not reuse:
+            _add_header(slide, title, page_sub)
         _add_grouped_table(slide, parent_headers, leaf_headers, page_rows,
-                           widths, font_size, center_cols, link_cols, light_cols)
-        _add_footer(slide, idx, len(pages))
+                           widths, font_size, center_cols, link_cols, light_cols, table_top_in, simple_header)
+        if not reuse:
+            _add_footer(slide, idx, len(pages))
 
 
 def build_customer_status_pptx(rows: Iterable) -> io.BytesIO:

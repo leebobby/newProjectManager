@@ -1068,7 +1068,9 @@ function onResize() { Object.values(instances).forEach(c => c.resize()) }
 onMounted(async () => {
   await loadCfg()
   // 默认落在第一个项目 tab（问题单日常看的是这个），没有项目才回退历史数据
-  if (cfg.value.apiProjects.length) topTab.value = cfg.value.apiProjects[0]
+  const requestedProject = new URLSearchParams(window.location.search).get('ppt_project')
+  if (requestedProject && !cfg.value.apiProjects.includes(requestedProject)) cfg.value.apiProjects.push(requestedProject)
+  if (cfg.value.apiProjects.length) topTab.value = requestedProject || cfg.value.apiProjects[0]
   await loadDates()   // 先拿到日期列表，selectedDate 会自动设为最新
   await loadToday()
   if (auth.isAdmin.value) {
