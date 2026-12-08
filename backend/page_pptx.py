@@ -249,8 +249,10 @@ def _table(slide, element, rows, widths, font, header_h, x, y):
             cell = table.cell(index, col)
             cell.text = data.text
             cell.fill.solid()
-            cell.fill.fore_color.rgb = _rgb(data.background if index == 0 or data.background != "#ffffff" else ("#fafafa" if index % 2 == 0 else "#ffffff"))
-            pu._set_cell_border(cell, _rgb("#ebeef5"))
+            cell.fill.fore_color.rgb = _rgb("#f2f2f2" if index == 0 else "#ffffff")
+            pu._set_cell_border(cell, _rgb("#000000"))
+            for edge in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
+                cell._tc.get_or_add_tcPr().find(qn(edge)).set("w", "12700")  # 1 pt 黑色实线
             cell.margin_left = cell.margin_right = Inches(.05)
             cell.margin_top = cell.margin_bottom = Inches(.04)
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -260,7 +262,7 @@ def _table(slide, element, rows, widths, font, header_h, x, y):
                 p.space_before = p.space_after = Pt(0)
                 p.line_spacing = 1.15
                 for run in p.runs:
-                    pu._apply_run_font(run, font + (1 if index == 0 else 0), data.bold or index == 0, _rgb(data.color))
+                    pu._apply_run_font(run, font + (1 if index == 0 else 0), data.bold or index == 0, _rgb("#000000"))
 
 
 def _chart(slide, element, x, y, w, h):

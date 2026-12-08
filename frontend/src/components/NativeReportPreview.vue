@@ -21,7 +21,7 @@ import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import * as echarts from 'echarts'
 const props = defineProps({ page: { type: Object, required: true } })
 const chartNodes = {}, charts = []
-const cellStyle = cell => ({ color: cell.color, background: cell.background, fontWeight: cell.bold ? 'bold' : '', textAlign: cell.align })
+const cellStyle = cell => ({ fontWeight: cell.bold ? 'bold' : '', textAlign: cell.align })
 function dispose() { charts.splice(0).forEach(chart => chart.dispose()) }
 async function render() {
   dispose()
@@ -47,7 +47,9 @@ onBeforeUnmount(dispose)
 .notice { white-space: pre-wrap; padding: 12px; background: #fdf6ec; color: #8a5b15; }
 .version-vector :deep(svg) { display: block; width: 100%; height: auto; }
 .native-element { margin: 12px 0; }
-.native-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
-.native-table th,.native-table td { border: 1px solid #ebeef5; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.native-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: 'Microsoft YaHei','微软雅黑',sans-serif; color: #000; font-size: 13px; }
+.native-table th,.native-table td { border: 1px solid #000; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: #000; }
+.native-table th { background: #f2f2f2; }
+.native-table td { background: #fff; }
 .native-chart { height: 340px; width: 100%; }
 </style>
