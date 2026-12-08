@@ -1,7 +1,7 @@
 <template>
   <div class="report-export" v-loading="loading">
     <div class="page-head">
-      <div><h2>汇报 PPT</h2><p>选择业务范围，按网页实际图表格式导出 PPT。</p></div>
+      <div><h2>汇报 PPT</h2><p>选择业务范围，沿用网页列顺序，导出可编辑的表格、图表和完整版本图。</p></div>
       <el-button :icon="Refresh" @click="loadOptions">刷新选项</el-button>
     </div>
     <el-card shadow="never">
@@ -61,11 +61,11 @@
     </el-card>
     <el-alert v-if="changed" class="preview-note" type="info" :closable="false" title="选择已变更，请重新预览。导出使用点击时系统保存的数据。" />
     <p v-if="captureStatus" role="status">{{ captureStatus }}</p>
-    <el-card v-if="pageImages.length" shadow="never" class="preview-card">
-      <template #header>网页格式预览</template>
-      <div v-for="(page, index) in pageImages" :key="index" class="preview-table">
+    <el-card v-if="reportPages.length" shadow="never" class="preview-card">
+      <template #header>原始内容预览（导出为可编辑 PPT 对象）</template>
+      <div v-for="(page, index) in reportPages" :key="index" class="preview-table">
         <h3>{{ index + 1 }}. {{ page.title }}</h3>
-        <img :src="page.png" :alt="page.title" style="display:block;width:100%;border:1px solid #ebeef5" />
+        <NativeReportPreview :page="page" />
       </div>
     </el-card>
   </div>
@@ -76,16 +76,17 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Download, Refresh, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { apiError, reportApi } from '../api'
+import NativeReportPreview from '../components/NativeReportPreview.vue'
 import { appName } from '../store/projectConfig'
 import { auth } from '../store/auth'
 import { captureRoute, downloadPagePpt } from '../utils/pagePptExport'
 
 const sections = [
   { key: 'versions', title: '版本计划' }, { key: 'issues', title: '问题单状态与趋势' },
-  { key: 'customers', title: '客户面版本与关键问题' }, { key: 'specials', title: '专项进展与问题' },
-  { key: 'domains', title: '领域进展' },
+  { key: 'customers', title: '客户面版本与关键问题' }, { key: 'specials', title: '专项进展与风险' },
+  { key: 'risks', title: '领域风险' }, { key: 'domains', title: '领域进展' },
 ]
-const pageImages = ref([]), captureStatus = ref('')
+const reportPages = ref([]), captureStatus = ref('')
 const options = reactive({ version_projects: [], customers: [], specials: [], issue_projects: [] })
 const form = reactive({ title: `${appName.value}进展汇报`.slice(0, 60), presenter: auth.state.user?.full_name || '',
   sections: sections.map(s => s.key), version_project_ids: [], customer_ids: [], special_ids: [],
@@ -118,7 +119,7 @@ async function collectWebPages(payload) {
   try {
     const order = [...payload.sections.filter(k => k !== 'domains'), ...payload.sections.filter(k => k === 'domains')]
     for (const key of order) {
-      captureStatus.value = '正在读取网页图表：' + sections.find(s => s.key === key).title
+      captureStatus.value = '正在读取原始内容：' + sections.find(s => s.key === key).title
       if (key === 'versions') {
         const projects = payload.version_project_ids.length ? payload.version_project_ids : options.version_projects.map(p => p.id)
         for (const project_id of projects) {
@@ -129,8 +130,8 @@ async function collectWebPages(payload) {
           pages.push(...await captureRoute('/issues?ppt_project=' + encodeURIComponent(project), payload))
         }
       } else {
-        const route = { customers: '/customer-status', specials: '/specials/overview', domains: '/domains' }[key]
-        pages.push(...await captureRoute(route, payload))
+        const route = { customers: '/customer-status', specials: '/specials/overview', risks: '/domains', domains: '/domains' }[key]
+        pages.push(...await captureRoute(route, key === 'risks' ? { ...payload, mode: 'risks' } : payload))
       }
     }
     if (!pages.length) throw new Error('当前范围没有可导出的网页图表')
@@ -141,10 +142,10 @@ async function collectWebPages(payload) {
 async function preview() {
   if (!valid()) return
   previewing.value = true
-  pageImages.value = []
+  reportPages.value = []
   const payload = JSON.parse(JSON.stringify(form))
   try {
-    pageImages.value = await collectWebPages(payload)
+    reportPages.value = await collectWebPages(payload)
     previewOptions.value = JSON.stringify(payload)
   } catch (error) { await errorMessage(error, '预览汇报失败') }
   finally { previewing.value = false }
@@ -155,7 +156,7 @@ async function exportPpt() {
   try {
     const payload = JSON.parse(JSON.stringify(form))
     const pages = await collectWebPages(payload)
-    pageImages.value = pages
+    reportPages.value = pages
     await downloadPagePpt(pages, payload.title)
     ElMessage.success('汇报 PPT 已导出')
   } catch (error) { await errorMessage(error, '导出汇报失败') }
