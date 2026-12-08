@@ -1029,16 +1029,29 @@ def snapshot_detail(project: str, date: Optional[str] = None,
     if snap is None:
         return {"exists": False, "project": project}
     raw: List[Dict] = []
+    readable = False
     try:
         fp = _snapshot_root() / snap.data_file
-        if fp.exists():
-            raw = json.loads(fp.read_text(encoding="utf-8"))
+        if snap.data_file and fp.is_file():
+            rows = json.loads(fp.read_text(encoding="utf-8"))
+            if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                raw = rows
+                readable = True
     except Exception:
         raw = []
+    complete = readable and len(raw) == snap.total
+    group_summary = []
+    if not complete:
+        group_summary = [{"group": stat.dim_key, "count": stat.count, "di": stat.score}
+            for stat in db.query(models.IssueSnapshotStat).filter_by(snapshot_id=snap.id, dimension="group")
+            .order_by(models.IssueSnapshotStat.dim_key).all()]
     return {
         "exists": True, "project": project, "date": snap.snapshot_date,
         "created_at": fmt_local(snap.created_at),
         "total": snap.total, "count": len(raw), "raw": raw,
+        "detail_complete": complete,
+        "detail_warning": ("" if complete else "快照明细文件缺失或无法读取" if not readable else "快照明细条数与采集记录不一致"),
+        "group_summary": group_summary,
         "by_severity": _count_by(raw, "severity"),
         "by_group": _count_by(raw, "group"),
         "by_customer": _count_by(raw, "customer"),
