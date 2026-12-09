@@ -2243,6 +2243,28 @@ class WbsPlanUpdate(BaseModel):
         return enums.norm_wbs_kind(v) if v is not None else v
 
 
+class WbsPlanCopy(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: Optional[str] = None
+    special_id: Optional[int] = None
+    machine_status_id: Optional[int] = None
+    clear_progress: bool = True
+    clear_issues_risks: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("请填写新的 WBS 名称")
+        return value
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, value):
+        return enums.norm_wbs_kind(value) if value is not None else value
+
+
 class WbsPlanOut(WbsPlanBase):
     model_config = ConfigDict(from_attributes=True)
     id: int

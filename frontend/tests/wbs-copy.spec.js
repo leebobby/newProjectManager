@@ -1,0 +1,81 @@
+import { expect, test } from '@playwright/test'
+
+test('从列表复制机台 WBS、重命名和清空进展，副本依赖独立；详情可保留进展复制', async ({ page }, testInfo) => {
+  test.setTimeout(90000)
+  page.setDefaultTimeout(12000)
+  const login = await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` }
+  const post = async (path, data) => {
+    const response = await page.request.post('/api' + path, { headers, data })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return response.json()
+  }
+  const machines = await (await page.request.get('/api/customer-status', { headers })).json()
+  const sourceName = '机台复制验证-' + Date.now()
+  const source = await post('/wbs/plans', { name: sourceName, kind: 'machine', machine_status_id: machines[0].id })
+  const cleanup = [source.id]
+  let plan = await post(`/wbs/plans/${source.id}/items`, { name: '调试阶段' })
+  const parent = plan.items[0]
+  plan = await post(`/wbs/plans/${source.id}/items`, { name: '环境准备', parent_id: parent.id,
+    man_days: 2, progress_pct: 100, current_progress: '<p>环境准备已经完成</p>' })
+  const first = plan.items.find(i => i.name === '环境准备')
+  plan = await post(`/wbs/plans/${source.id}/items`, { name: '调试验证', parent_id: parent.id, man_days: 2,
+    progress_pct: 40, status: '进行中', current_progress: '<p>已完成首轮联调</p>',
+    issues_risks: [{ kind: '问题', description: '现场接口待复核', progress: '已安排验证', owner: '现场责任人' }] })
+  const second = plan.items.find(i => i.name === '调试验证')
+  await page.request.put(`/api/wbs/items/${second.id}`, { headers, data: { predecessor_ids: [first.id] } })
+  try {
+    await page.goto('/login')
+    await page.getByPlaceholder('用户名').fill('admin')
+    await page.getByPlaceholder('密码').fill('admin123')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page.locator('.el-main')).toBeVisible()
+    await page.goto('/wbs')
+    const row = page.locator('.el-table__body tr').filter({ hasText: sourceName })
+    await row.getByRole('button', { name: '复制', exact: true }).click()
+    await expect(page).toHaveURL(/\/wbs$/)
+    const dialog = page.getByRole('dialog', { name: '复制 WBS', exact: true })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('textbox', { name: '新 WBS 名称' }).fill(sourceName + '-机台 B')
+    await expect(dialog.getByRole('checkbox', { name: '清空任务进展', exact: true })).toBeChecked()
+    await expect(dialog.getByRole('checkbox', { name: '清空问题和风险', exact: true })).toBeChecked()
+    await dialog.locator('.el-select').click()
+    await page.getByRole('option').filter({ hasText: machines[1].machine_id }).click()
+    await dialog.getByText('复制选项', { exact: true }).click()
+    await page.screenshot({ path: testInfo.outputPath('wbs-copy-dialog.png'), fullPage: true })
+    const response = page.waitForResponse(r => r.url().endsWith(`/api/wbs/plans/${source.id}/copy`) && r.request().method() === 'POST')
+    await dialog.getByRole('button', { name: '创建副本', exact: true }).click()
+    const copiedResponse = await response
+    expect(copiedResponse.ok(), await copiedResponse.text()).toBeTruthy()
+    const copied = await copiedResponse.json();cleanup.push(copied.id)
+    await expect(page).toHaveURL(new RegExp(`/wbs/${copied.id}$`))
+    await expect(page.getByRole('heading', { name: sourceName + '-机台 B', exact: true })).toBeVisible()
+    expect(copied.machine_status_id).toBe(machines[1].id)
+    expect(copied.progress_pct).toBe(0)
+    expect(copied.items.every(i => i.current_progress === '' && i.issues_risks.length === 0)).toBeTruthy()
+    const newFirst = copied.items.find(i => i.name === '环境准备')
+    const newSecond = copied.items.find(i => i.name === '调试验证')
+    expect(newSecond.predecessors.map(i => i.id)).toEqual([newFirst.id])
+    expect(newFirst.id).not.toBe(first.id)
+    await page.request.put(`/api/wbs/items/${newFirst.id}`, { headers, data: { progress_pct: 10, current_progress: '新机台进展' } })
+    const old = await (await page.request.get(`/api/wbs/plans/${source.id}`, { headers })).json()
+    expect(old.items.find(i => i.id === first.id).progress_pct).toBe(100)
+    expect(old.items.find(i => i.id === first.id).current_progress).toContain('环境准备已经完成')
+    await page.goto(`/wbs/${source.id}`)
+    await page.getByRole('button', { name: '复制 WBS', exact: true }).click()
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('textbox', { name: '新 WBS 名称' }).fill(sourceName + '-保留进展')
+    await dialog.getByText('清空任务进展', { exact: true }).click()
+    await dialog.getByText('清空问题和风险', { exact: true }).click()
+    const keptResponse = page.waitForResponse(r => r.url().endsWith(`/api/wbs/plans/${source.id}/copy`) && r.request().method() === 'POST')
+    await dialog.getByRole('button', { name: '创建副本', exact: true }).click()
+    const kept = await (await keptResponse).json();cleanup.push(kept.id)
+    await expect(page).toHaveURL(new RegExp(`/wbs/${kept.id}$`))
+    expect(kept.progress_pct).toBe(70)
+    expect(kept.items.find(i => i.name === '调试验证').issues_risks[0].description).toBe('现场接口待复核')
+    expect(kept.items.find(i => i.name === '调试验证').current_progress).toContain('已完成首轮联调')
+    await expect(page.locator('.app-aside')).toContainText(sourceName + '-保留进展')
+  } finally {
+    for (const id of cleanup.reverse()) await page.request.delete(`/api/wbs/plans/${id}`, { headers })
+  }
+})

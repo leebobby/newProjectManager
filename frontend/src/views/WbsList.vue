@@ -59,7 +59,13 @@
       <el-table-column label="层深" width="72" align="center">
         <template #default="{ row }"><span class="muted">{{ row.max_depth || 0 }} 层</span></template>
       </el-table-column>
+      <el-table-column label="操作" width="90" fixed="right" align="center">
+        <template #default="{ row }">
+          <el-button link type="primary" @click.stop="copySource = row; copyOpen = true">复制</el-button>
+        </template>
+      </el-table-column>
     </el-table>
+    <WbsCopyDialog v-model="copyOpen" :source="copySource" />
 
     <el-dialog v-model="dlg" title="新建 WBS" width="520px">
       <el-form label-width="86px">
@@ -98,6 +104,7 @@ import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { apiError, customerStatusApi, specialApi, userApi, wbsApi } from '../api'
 import { reloadWbs } from '../store/wbs'
+import WbsCopyDialog from '../components/WbsCopyDialog.vue'
 
 const router = useRouter()
 const plans = ref([])
@@ -107,6 +114,7 @@ const users = ref([])
 const loading = ref(false)
 const saving = ref(false)
 const dlg = ref(false)
+const copyOpen = ref(false), copySource = ref(null)
 const refId = ref(null)
 const form = reactive({ name: '', kind: 'special', special_id: null, machine_status_id: null, owner_user_id: null })
 
