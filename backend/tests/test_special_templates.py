@@ -248,7 +248,9 @@ def test_export_and_report_follow_layout(client, admin_headers, solution_tpl):
 
     resp = client.post(f"/api/specials/{sid}/report.eml", headers=admin_headers, json={})
     assert resp.status_code == 200
-    eml = resp.content.decode("utf-8", "replace")
+    from email import policy
+    from email.parser import BytesParser
+    eml = BytesParser(policy=policy.default).parsebytes(resp.content).get_body(preferencelist=("html",)).get_content()
     assert "测试详细进展和点灯" in eml
     assert "#F0F9EB" in eml or "F0F9EB" in eml, "点灯「绿」应在 HTML 里着色"
 

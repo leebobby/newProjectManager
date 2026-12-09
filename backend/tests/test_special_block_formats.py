@@ -7,6 +7,8 @@
 """
 import io
 import json
+from email import policy
+from email.parser import BytesParser
 
 import pytest
 from openpyxl import load_workbook
@@ -41,7 +43,8 @@ def _draft(client, headers, sid):
 def _eml(client, headers, sid):
     resp = client.post(f"/api/specials/{sid}/report.eml", headers=headers, json={})
     assert resp.status_code == 200
-    return resp.content.decode("utf-8", "replace")
+    message = BytesParser(policy=policy.default).parsebytes(resp.content)
+    return message.get_body(preferencelist=("html",)).get_content()
 
 
 def _xlsx(client, headers, sid):
