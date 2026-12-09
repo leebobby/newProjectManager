@@ -11,6 +11,7 @@ import re
 import uuid
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
+from email.policy import SMTP
 from html.parser import HTMLParser
 from typing import List, Optional
 from urllib.parse import quote as url_quote
@@ -1269,14 +1270,16 @@ _HTML_BASE_CSS = (
 
 _HTML_TABLE_CSS = (
     "border-collapse: collapse; width: 100%; margin: 6px 0 10px 0; "
-    "font-size: 13px;"
+    "border:1px solid #000000; "
+    "font-family:'Microsoft YaHei','微软雅黑',Arial,sans-serif; font-size:13px; "
+    "mso-table-lspace:0pt;mso-table-rspace:0pt;"
 )
 _HTML_TH_CSS = (
     "background: #4073BA; color: #fff; text-align: left; "
-    "padding: 6px 10px; border: 1px solid #4073BA;"
+    "padding: 6px 10px; border: 1px solid #000000;"
 )
-_HTML_TD_CSS = "padding: 6px 10px; border: 1px solid #dcdfe6; vertical-align: top;"
-_HTML_TD_ZEBRA = "padding: 6px 10px; border: 1px solid #dcdfe6; vertical-align: top; background: #f9fbfd;"
+_HTML_TD_CSS = "padding: 6px 10px; border: 1px solid #000000; vertical-align: top;"
+_HTML_TD_ZEBRA = "padding: 6px 10px; border: 1px solid #000000; vertical-align: top; background: #f9fbfd;"
 
 
 def _e(s) -> str:
@@ -1296,9 +1299,14 @@ def _row_td_raw(cells_html, zebra: bool) -> str:
 
 
 def _build_table(headers: list, rows: list) -> str:
-    head = "<tr>" + "".join(f'<th style="{_HTML_TH_CSS}">{_e(h)}</th>' for h in headers) + "</tr>"
+    head = "<tr>" + "".join(f'<th bgcolor="#4073BA" style="{_HTML_TH_CSS}">{_e(h)}</th>' for h in headers) + "</tr>"
     body = "".join(_row_td(r, i % 2 == 1) for i, r in enumerate(rows))
-    return f'<table style="{_HTML_TABLE_CSS}">{head}{body}</table>'
+    return _mail_table(head + body)
+
+
+def _mail_table(content: str) -> str:
+    # Word 引擎对 CSS 的支持有限，基础表格属性也保留，避免导入后边框丢失。
+    return f'<table border="1" cellpadding="0" cellspacing="0" width="100%" style="{_HTML_TABLE_CSS}">{content}</table>'
 
 
 def _milestone_table(milestones: list) -> str:
@@ -1313,9 +1321,9 @@ def _milestone_table(milestones: list) -> str:
 
 def _build_table_rich(headers: list, rows_html: list) -> str:
     """rows_html 中每个单元格已是安全 HTML，由调用方对富文本字段做清洗。"""
-    head = "<tr>" + "".join(f'<th style="{_HTML_TH_CSS}">{_e(h)}</th>' for h in headers) + "</tr>"
+    head = "<tr>" + "".join(f'<th bgcolor="#4073BA" style="{_HTML_TH_CSS}">{_e(h)}</th>' for h in headers) + "</tr>"
     body = "".join(_row_td_raw(r, i % 2 == 1) for i, r in enumerate(rows_html))
-    return f'<table style="{_HTML_TABLE_CSS}">{head}{body}</table>'
+    return _mail_table(head + body)
 
 
 def _h3(title: str, *, danger: bool = False) -> str:
@@ -1404,7 +1412,7 @@ def _grid_html(block: dict) -> str:
     head = ""
     if any(h["text"] for h in headers):
         head = "<tr>" + "".join(
-            f'<th style="{_HTML_TH_CSS}{_fmt_css(h, default_align="center")}">'
+            f'<th bgcolor="#4073BA" style="{_HTML_TH_CSS}{_fmt_css(h, default_align="center")}">'
             f'{_e(h["text"])}</th>' for h in headers) + "</tr>"
     body = []
     for i, r in enumerate(rows):
@@ -1419,7 +1427,7 @@ def _grid_html(block: dict) -> str:
                     css += _LIGHT_CSS[light]
             tds.append(f'<td style="{css}">{_e(text)}</td>')
         body.append("<tr>" + "".join(tds) + "</tr>")
-    return f'<table style="{_HTML_TABLE_CSS}">{head}{"".join(body)}</table>'
+    return _mail_table(head + "".join(body))
 
 
 def _section_html(special: models.Special, sec, images: list) -> str:
@@ -1560,29 +1568,36 @@ def _render_report_html(special: models.Special, *, today: Optional[str] = None,
     body_inner = "".join(sections) or '<div style="color:#909399;">（该报告无内容）</div>'
 
     html_doc = (
-        '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+        '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head>'
         f'<body style="{_HTML_BASE_CSS} margin:0;padding:0;background:#f5f7fa;">'
-        '<div style="max-width:880px;margin:0 auto;background:#fff;'
-        'box-shadow:0 1px 4px rgba(0,0,0,0.06);">'
+        '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#f5f7fa">'
+        '<tr><td align="center">'
+        '<!--[if mso]><table role="presentation" border="0" cellpadding="0" cellspacing="0" width="880"><tr><td><![endif]-->'
+        '<table role="presentation" border="1" cellpadding="0" cellspacing="0" width="100%" bgcolor="#ffffff" '
+        'style="max-width:880px;border:1px solid #000000;border-collapse:collapse;'
+        'background-color:#ffffff;mso-table-lspace:0pt;mso-table-rspace:0pt;">'
         # 标题条
-        f'<div style="background:linear-gradient(135deg,#4073BA 0%,#2D4A6B 100%);'
-        f'color:#fff;padding:18px 24px;">'
+        f'<tr><td bgcolor="#4073BA" style="{_HTML_BASE_CSS} background-color:#4073BA;'
+        f'color:#ffffff;padding:18px 24px;">'
         f'<div style="font-size:20px;font-weight:600;">'
         f'{_e(heading) if heading else f"【{_e(label)}周报】{_e(special.name)}"}</div>'
         f'<div style="margin-top:6px;font-size:13px;opacity:.9;">'
         f'责任人：{_e(special.owner or "-")} &nbsp;|&nbsp; '
         f'报告日期：{today}'
-        f'</div></div>'
+        f'</div></td></tr>'
         # 内容
-        f'<div style="padding:8px 24px 24px 24px;">{body_inner}</div>'
-        '</div></body></html>'
+        f'<tr><td style="{_HTML_BASE_CSS} padding:8px 24px 24px 24px;">{body_inner}</td></tr>'
+        '</table><!--[if mso]></td></tr></table><![endif]-->'
+        '</td></tr></table></body></html>'
     )
     return html_doc, images
 
 
 def _build_eml(special: models.Special, subject: str, to: str, cc: str,
                text_body: str, html_body: str, images=None) -> bytes:
-    msg = EmailMessage()
+    # 标准 CRLF 换行与 RFC 2047 头部；正文避免 8bit UTF-8 被客户端误按 ANSI 解码。
+    msg = EmailMessage(policy=SMTP)
     msg["Subject"] = subject or _render_subject(special)
     if to:
         msg["To"] = to
@@ -1592,19 +1607,25 @@ def _build_eml(special: models.Special, subject: str, to: str, cc: str,
     msg["MIME-Version"] = "1.0"
     # Outlook 识别此 header，会以"草稿"形式打开并允许发送
     msg["X-Unsent"] = "1"
-    msg.set_content(text_body or "", charset="utf-8")
-    msg.add_alternative(html_body or "", subtype="html", charset="utf-8")
+    msg.set_content(text_body or "", charset="utf-8", cte="base64")
+    msg.add_alternative(html_body or "", subtype="html", charset="utf-8", cte="base64")
     # 全景图与图片分段以 CID 内嵌：add_related 会把 html 部分升级为
     # multipart/related。失败不该让整封周报下载不下来，故整段兜底。
     if images:
         try:
             html_part = msg.get_payload()[-1]
+            root_cid = email.utils.make_msgid(domain="special-report.local")
+            html_part["Content-ID"] = root_cid
+            html_part.make_related()
+            html_part.set_param("type", "text/html")
+            html_part.set_param("start", root_cid)
             for im in images:
                 html_part.add_related(im["data"], maintype="image",
-                                      subtype=im["subtype"], cid=f"<{im['cid']}>")
+                                      subtype=im["subtype"], cid=f"<{im['cid']}>",
+                                      disposition="inline", cte="base64")
         except Exception:
             pass
-    return bytes(msg)
+    return msg.as_bytes(policy=SMTP)
 
 
 @router.get("/{sid}/export.xlsx")
