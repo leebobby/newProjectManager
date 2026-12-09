@@ -26,17 +26,19 @@
 各级任务的字号阶梯在 `enums.wbs_level_font()`，页面表格 / Excel 表格 / 框图共用一份。
 
 权限（见 CLAUDE.md「Write-permission principle」）：
-- 建 / 改 WBS、以及树里的所有增删改 ＝ **登录用户**（协作编辑域的日常填报）。
+- 建 / 复制 / 改 WBS、以及树里的所有增删改 ＝ **登录用户**（协作编辑域的日常填报）。
   要 admin 代建的话，现场调试那边就没人建了。
 - **删整份 WBS ＝ 仅 admin**，按「删掉的是什么」定档：那是别人跟了几个月的计划。
 """
 from datetime import date, datetime
+from collections import deque
 import json
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 import brand
 import enums
@@ -467,6 +469,81 @@ def update_plan(plan_id: int, payload: schemas.WbsPlanUpdate, db: Session = Depe
     db.commit()
     db.refresh(plan)
     log_op(db, action="update", target="wbs_plan", target_id=plan.id, detail=f"fields={','.join(sorted(data))}", user=user)
+    return _detail(db, plan)
+
+
+@router.post("/plans/{plan_id}/copy", response_model=schemas.WbsPlanDetail)
+def copy_plan(plan_id: int, payload: schemas.WbsPlanCopy, db: Session = Depends(get_db),
+              user: models.User = Depends(get_current_user)):
+    """复制一整份 WBS；树关系与前置关联全部指向副本，清空选项仅作用于新计划。"""
+    source = _get_plan(db, plan_id)
+    kind = payload.kind or source.kind
+    inherited = kind == source.kind
+    sid = payload.special_id if "special_id" in payload.model_fields_set else (source.special_id if inherited else None)
+    mid = payload.machine_status_id if "machine_status_id" in payload.model_fields_set else (source.machine_status_id if inherited else None)
+    _validate_ref(db, kind, sid, mid)
+    originals = db.query(models.WbsItem).filter_by(plan_id=source.id).order_by(models.WbsItem.id).all()
+    by_id = {item.id: item for item in originals}
+    children = {}
+    roots = deque()
+    dependencies = {}
+    for item in originals:
+        if item.parent_id is None:
+            roots.append(item.id)
+        elif item.parent_id not in by_id:
+            raise HTTPException(409, "源 WBS 的上级任务已失效，请修正后再复制")
+        else:
+            children.setdefault(item.parent_id, []).append(item.id)
+        refs = []
+        for token in (item.predecessor_ids or "").split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if not token.isdigit() or int(token) not in by_id or int(token) == item.id:
+                raise HTTPException(409, f"源 WBS 的任务「{item.name}」含失效前置关联，请修正后再复制")
+            if int(token) not in refs:
+                refs.append(int(token))
+        dependencies[item.id] = refs
+    visited = 0
+    while roots:
+        current = roots.popleft()
+        visited += 1
+        roots.extend(children.get(current, []))
+    if visited != len(originals):
+        raise HTTPException(409, "源 WBS 的任务层级存在循环，请修正后再复制")
+
+    plan = models.WbsPlan(name=payload.name, kind=kind,
+        special_id=sid if kind == "special" else None,
+        machine_status_id=mid if kind == "machine" else None,
+        owner_user_id=source.owner_user_id, owner=source.owner,
+        description=source.description, sort_order=(db.query(func.max(models.WbsPlan.sort_order)).scalar() or 0) + 1)
+    fields = ("name", "deliverable", "current_progress", "issues_risks_json", "dod", "predecessor",
+              "owner_user_id", "owner", "group_id", "owner_group", "planned_start", "planned_end",
+              "man_days", "status", "progress_pct", "remark", "sort_order")
+    try:
+        db.add(plan)
+        db.flush()
+        copied = {}
+        for item in originals:
+            values = {field: getattr(item, field) for field in fields}
+            if payload.clear_progress:
+                values.update(progress_pct=0, status=enums.PROGRESS_DEFAULT, current_progress="")
+            if payload.clear_issues_risks:
+                values["issues_risks_json"] = "[]"
+            copied[item.id] = models.WbsItem(plan_id=plan.id, **values)
+        db.add_all(copied.values())
+        db.flush()
+        for original in originals:
+            item = copied[original.id]
+            item.parent_id = copied[original.parent_id].id if original.parent_id is not None else None
+            item.predecessor_ids = ",".join(str(copied[ref].id) for ref in dependencies[original.id])
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(plan)
+    log_op(db, action="copy", target="wbs_plan", target_id=plan.id,
+           detail=f"source={plan_id},rows={len(originals)},clear_progress={payload.clear_progress},clear_issues_risks={payload.clear_issues_risks}", user=user)
     return _detail(db, plan)
 
 

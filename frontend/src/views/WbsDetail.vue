@@ -15,10 +15,13 @@
           </div>
         </div>
         <div class="head-ops">
+          <el-button size="small" @click="copyOpen = true">复制 WBS</el-button>
           <el-button size="small" @click="rename">重命名</el-button>
           <el-button v-if="isAdmin" size="small" type="danger" plain @click="removePlan">删除此 WBS</el-button>
         </div>
       </div>
+
+      <WbsCopyDialog v-model="copyOpen" :source="plan" />
 
       <div class="stats">
         <div class="stat"><div class="k">计入统计的人天</div><div class="v">{{ plan.total_days }}</div>
@@ -277,6 +280,7 @@ import { reloadWbs } from '../store/wbs'
 import WbsDiagram from '../components/WbsDiagram.vue'
 import WbsTimeline from '../components/WbsTimeline.vue'
 import RichTextEditor from '../components/RichTextEditor.vue'
+import WbsCopyDialog from '../components/WbsCopyDialog.vue'
 // 各级任务的字号阶梯与后端 enums.WBS_LEVEL_FONTS **两端各一份、必须同步**：
 // 分叉的表现是页面上分组比子任务大一号、导出的 Excel 里一样大
 import { levelStyle } from '../utils/wbsLevel'
@@ -309,6 +313,7 @@ const route = useRoute()
 const router = useRouter()
 const isAdmin = auth.isAdmin
 const plan = ref(null)
+const copyOpen = ref(false)
 const items = ref([])
 const users = ref([])
 const groups = ref([])

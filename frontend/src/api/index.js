@@ -126,6 +126,7 @@ export const handbookApi = {
 export const wbsApi = {
   listPlans: () => http.get('/wbs/plans'),
   createPlan: (data) => http.post('/wbs/plans', data),
+  copyPlan: (id, data) => http.post(`/wbs/plans/${id}/copy`, data),
   detail: (id) => http.get(`/wbs/plans/${id}`),
   updatePlan: (id, data) => http.put(`/wbs/plans/${id}`, data),
   removePlan: (id) => http.delete(`/wbs/plans/${id}`),
