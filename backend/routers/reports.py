@@ -17,8 +17,23 @@ from routers import domains, issues, specials, major_versions
 from routers.config import _load
 from routers._issue_source import is_overdue, overdue_stats
 from timeutil import CN_TZ
+from page_pptx import NativeDeck, build_native_deck
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
+
+
+@router.post("/editable.pptx")
+def export_editable_pages(payload: NativeDeck, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    if len(payload.model_dump_json()) > 12000000:
+        raise HTTPException(413, "导出内容过大，请缩小业务范围")
+    try:
+        output = build_native_deck(payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    log_op(db, action="导出PPT", target="原生表格与图表", detail=f"pages={len(payload.slides)}", user=user, request=request)
+    return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={"Content-Disposition": "attachment; filename=editable-page-report.pptx"})
+
 Section = Literal["versions", "issues", "customers", "specials", "risks", "domains"]
 TITLES = {"versions": "版本计划", "issues": "问题单状态与趋势", "customers": "客户面版本与关键问题",
           "specials": "专项进展与问题", "risks": "风险跟踪", "domains": "领域进展"}

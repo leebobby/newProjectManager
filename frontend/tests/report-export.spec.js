@@ -17,7 +17,7 @@ test('汇报 PPT 按页面记录预览，选择章节后导出真实数据', asy
     await expect(page.locator('.el-main')).toBeVisible()
     await page.goto('/reports')
     await expect(page.getByText('汇报 PPT', { exact: true }).last()).toBeVisible()
-    for (const title of ['版本计划', '问题单状态与趋势', '客户面版本与关键问题', '领域进展']) {
+    for (const title of ['版本计划', '问题单状态与趋势', '客户面版本与关键问题', '领域风险', '领域进展']) {
       await page.locator('.report-export').getByText(title, { exact: true }).click()
       await expect(page.getByRole('checkbox', { name: title, exact: true })).not.toBeChecked()
     }
@@ -26,8 +26,9 @@ test('汇报 PPT 按页面记录预览，选择章节后导出真实数据', asy
     await page.getByRole('option', { name: special.name, exact: true }).click()
     await page.getByRole('heading', { name: '汇报 PPT', exact: true }).click()
     await page.getByRole('button', { name: '预览导出内容', exact: true }).click()
-    await expect(page.locator('.preview-card img')).toHaveCount(1)
-    await expect(page.locator('.preview-card img')).toHaveAttribute('src', /^data:image\/png/)
+    await expect(page.locator('.preview-card .native-report-preview')).toHaveCount(1)
+    await expect(page.locator('.preview-card .native-table')).toContainText(special.name)
+    await expect(page.locator('.preview-card img')).toHaveCount(0)
     const downloading = page.waitForEvent('download')
     await page.getByRole('button', { name: '导出汇报 PPT', exact: true }).click()
     const download = await downloading
@@ -49,7 +50,7 @@ test('汇报 PPT 按页面记录预览，选择章节后导出真实数据', asy
   }
 })
 
-test('网页版本图整体导出，保留两个大版本与 B 节点', async ({ page }) => {
+test('网页版本图整体导出，保留两个大版本与 B 节点', async ({ page }, testInfo) => {
   test.setTimeout(90000)
   const login = await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })
   const headers = { Authorization: `Bearer ${(await login.json()).access_token}` }
@@ -74,7 +75,11 @@ test('网页版本图整体导出，保留两个大版本与 B 节点', async ({
     await page.waitForFunction(() => !!window.capturePagePpt)
     const pages = await page.evaluate(id => window.capturePagePpt({ project_id: id }), project.id)
     expect(pages).toHaveLength(1)
-    expect(pages[0].png).toMatch(/^data:image\/png/)
+    expect(pages[0].elements[0].kind).toBe('vector')
+    expect(pages[0].png).toBeUndefined()
+    const native = await page.request.post('/api/reports/editable.pptx', { headers, data: { title: '完整原生版本图', slides: pages } })
+    expect(native.ok(), await native.text()).toBeTruthy()
+    await fs.writeFile(testInfo.outputPath('native-version.pptx'), await native.body())
     const graph = await page.locator('svg.vt-svg').textContent()
     expect(graph).toContain('WEB-MAJOR-2')
     expect(graph).toContain('WEB-MAJOR-3')
@@ -101,13 +106,12 @@ test('宽表导出展开全部列并恢复网页宽度', async ({ page }) => {
     const requiredWidth = element.querySelector('.el-table__header').scrollWidth
     const originalWidth = element.getBoundingClientRect().width
     const pages = await captureElement(element, '完整客户表格', true)
-    const image = new Image()
-    image.src = pages[0].png
-    await image.decode()
-    return { requiredWidth, originalWidth, imageWidth: image.naturalWidth, restoredWidth: element.getBoundingClientRect().width }
+    return { requiredWidth, originalWidth, exportedWidth: pages[0].width, headers: pages[0].elements[0].headers.map(h => h.text), restoredWidth: element.getBoundingClientRect().width }
   })
   expect(result.requiredWidth).toBeGreaterThan(result.originalWidth)
-  expect(result.imageWidth / 2).toBeGreaterThanOrEqual(result.requiredWidth)
+  expect(result.exportedWidth).toBeGreaterThanOrEqual(result.requiredWidth)
+  expect(result.headers).toContain('软件类风险和问题')
+  expect(result.headers).toContain('硬件清零')
   expect(result.restoredWidth).toBeCloseTo(result.originalWidth, 0)
 })
 
@@ -153,7 +157,7 @@ test('快照明细丢失时保留真实小组汇总、趋势和其他汇报章�
     await expect(page.locator('.stat-row')).toHaveCount(0)
     await summary.screenshot({ path: testInfo.outputPath('snapshot-summary.png') })
     await page.goto('/reports')
-    for (const title of ['版本计划', '客户面版本与关键问题', '领域进展']) {
+    for (const title of ['版本计划', '客户面版本与关键问题', '领域风险', '领域进展']) {
       await page.locator('.report-export').getByText(title, { exact: true }).click()
       await expect(page.getByRole('checkbox', { name: title, exact: true })).not.toBeChecked()
     }
@@ -166,7 +170,8 @@ test('快照明细丢失时保留真实小组汇总、趋势和其他汇报章�
     await page.getByRole('option', { name: special.name, exact: true }).click()
     await page.getByRole('heading', { name: '汇报 PPT', exact: true }).click()
     await page.getByRole('button', { name: '预览导出内容', exact: true }).click()
-    await expect(page.locator('.preview-card img')).toHaveCount(4, { timeout: 30000 })
+    await expect(page.locator('.preview-card .native-report-preview')).toHaveCount(4, { timeout: 30000 })
+    await expect(page.locator('.preview-card')).toContainText('快照明细文件缺失')
     const downloaded = page.waitForEvent('download')
     await page.getByRole('button', { name: '导出汇报 PPT', exact: true }).click()
     expect(await (await downloaded).failure()).toBeNull()
@@ -187,4 +192,71 @@ test('业务异常与真正的后端连接失败使用不同提示', async ({ pa
   expect(messages[0]).toBe('导出失败：没有问题单快照')
   expect(messages[1]).toContain('连不上后端')
   expect(messages[2]).toContain('HTTP 500')
+})
+
+
+test('综合汇报默认包含领域风险，专项风险保留在原生表格', async ({ page }, testInfo) => {
+  test.setTimeout(90000)
+  page.setDefaultTimeout(12000)
+  const login = await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` }
+  const suffix = Date.now()
+  const special = await (await page.request.post('/api/specials', { headers, data: { name: '原生专项-' + suffix, owner: '专项责任人' } })).json()
+  const risk = await (await page.request.post('/api/domains/risks', { headers, data: { content: '领域风险-' + suffix, progress: '<p>领域风险应对措施</p>', risk_level: '高' } })).json()
+  await page.request.post(`/api/specials/${special.id}/risks`, { headers, data: { content: '专项风险-' + suffix, progress: '专项风险应对措施', owner: '专项风险责任人' } })
+  try {
+    await page.goto('/login')
+    await page.getByPlaceholder('用户名').fill('admin')
+    await page.getByPlaceholder('密码').fill('admin123')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page.locator('.el-main')).toBeVisible()
+    await page.goto('/reports')
+    await expect(page.getByRole('checkbox', { name: '领域风险', exact: true })).toBeChecked()
+    for (const title of ['版本计划', '问题单状态与趋势', '客户面版本与关键问题', '领域进展']) {
+      await page.locator('.report-export').getByText(title, { exact: true }).click()
+    }
+    await page.getByRole('button', { name: '预览导出内容', exact: true }).click()
+    await expect(page.locator('.preview-card')).toContainText('领域风险-' + suffix, { timeout: 30000 })
+    await expect(page.locator('.preview-card')).toContainText('专项风险-' + suffix)
+    await expect(page.locator('.preview-card')).toContainText('专项风险应对措施')
+    const payloadRequest = page.waitForRequest(req => req.url().endsWith('/api/reports/editable.pptx'))
+    const downloading = page.waitForEvent('download')
+    await page.getByRole('button', { name: '导出汇报 PPT', exact: true }).click()
+    const payload = (await payloadRequest).postDataJSON()
+    expect(payload.slides.some(p => p.title === '领域风险跟踪')).toBeTruthy()
+    expect(payload.slides.flatMap(p => p.elements).every(e => e.kind === 'table')).toBeTruthy()
+    expect(JSON.stringify(payload)).not.toContain('data:image/')
+    await (await downloading).saveAs(testInfo.outputPath('native-risks.pptx'))
+  } finally {
+    await page.request.delete(`/api/specials/${special.id}`, { headers })
+    await page.request.delete(`/api/domains/risks/${risk.id}`, { headers })
+  }
+})
+
+
+test('原生客户表格保留已闭环条目的状态和完整内容', async ({ page }) => {
+  const login = await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` }
+  const machines = await (await page.request.get('/api/customer-status', { headers })).json()
+  const description = '原生闭环验证-' + Date.now()
+  const created = await page.request.post('/api/customer-issues', { headers, data: {
+    machine_status_id: machines[0].id, description, kind: 'issue', status: 'CLOSED',
+  } })
+  expect(created.ok()).toBeTruthy()
+  const issue = await created.json()
+  try {
+    await page.goto('/login')
+    await page.getByPlaceholder('用户名').fill('admin')
+    await page.getByPlaceholder('密码').fill('admin123')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page.locator('.el-main')).toBeVisible()
+    await page.goto('/customer-status')
+    await page.waitForFunction(() => !!window.capturePagePpt)
+    const pages = await page.evaluate(() => window.capturePagePpt({ include_closed: true }))
+    const text = pages.flatMap(p => p.elements).flatMap(e => e.rows || []).flat().map(c => c.text).join('\n')
+    expect(text).toContain('[已闭环] ' + description)
+    expect(pages[0].png).toBeUndefined()
+  } finally {
+    await page.request.delete(`/api/customer-issues/${issue.id}`, { headers })
+  }
 })

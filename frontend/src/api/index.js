@@ -153,6 +153,7 @@ export const wbsApi = {
 }
 
 export const reportApi = {
+  editable: data => http.post('/reports/editable.pptx', data, { responseType: 'blob', timeout: 120000 }),
   pages: data => http.post('/reports/pages.pptx', data, { responseType: 'blob', timeout: 120000 }),
   options: () => http.get('/reports/options'),
   issues: params => http.get('/reports/issues.pptx', { params, responseType: 'blob', timeout: 120000 }),
