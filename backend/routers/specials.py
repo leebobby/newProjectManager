@@ -1270,15 +1270,16 @@ _HTML_BASE_CSS = (
 
 _HTML_TABLE_CSS = (
     "border-collapse: collapse; width: 100%; margin: 6px 0 10px 0; "
+    "border:1px solid #000000; "
     "font-family:'Microsoft YaHei','微软雅黑',Arial,sans-serif; font-size:13px; "
     "mso-table-lspace:0pt;mso-table-rspace:0pt;"
 )
 _HTML_TH_CSS = (
     "background: #4073BA; color: #fff; text-align: left; "
-    "padding: 6px 10px; border: 1px solid #4073BA;"
+    "padding: 6px 10px; border: 1px solid #000000;"
 )
-_HTML_TD_CSS = "padding: 6px 10px; border: 1px solid #dcdfe6; vertical-align: top;"
-_HTML_TD_ZEBRA = "padding: 6px 10px; border: 1px solid #dcdfe6; vertical-align: top; background: #f9fbfd;"
+_HTML_TD_CSS = "padding: 6px 10px; border: 1px solid #000000; vertical-align: top;"
+_HTML_TD_ZEBRA = "padding: 6px 10px; border: 1px solid #000000; vertical-align: top; background: #f9fbfd;"
 
 
 def _e(s) -> str:
@@ -1573,8 +1574,9 @@ def _render_report_html(special: models.Special, *, today: Optional[str] = None,
         '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#f5f7fa">'
         '<tr><td align="center">'
         '<!--[if mso]><table role="presentation" border="0" cellpadding="0" cellspacing="0" width="880"><tr><td><![endif]-->'
-        '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#ffffff" '
-        'style="max-width:880px;background-color:#ffffff;mso-table-lspace:0pt;mso-table-rspace:0pt;">'
+        '<table role="presentation" border="1" cellpadding="0" cellspacing="0" width="100%" bgcolor="#ffffff" '
+        'style="max-width:880px;border:1px solid #000000;border-collapse:collapse;'
+        'background-color:#ffffff;mso-table-lspace:0pt;mso-table-rspace:0pt;">'
         # 标题条
         f'<tr><td bgcolor="#4073BA" style="{_HTML_BASE_CSS} background-color:#4073BA;'
         f'color:#ffffff;padding:18px 24px;">'
