@@ -152,7 +152,8 @@ def test_failed_fresh_install_cleans_up_service_and_directory(tmp_path, monkeypa
     assert not (tmp_path / "instances" / ".demo-a.lock").exists()
 
 
-def test_failed_upgrade_restores_previous_instance(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure_phase", ["health", "migration"])
+def test_failed_upgrade_restores_previous_instance(tmp_path, monkeypatch, failure_phase):
     manage = _load_deploy_module("manage")
     base = tmp_path / "instances"
     root = base / "demo-a"
@@ -185,22 +186,36 @@ def test_failed_upgrade_restores_previous_instance(tmp_path, monkeypatch):
 
     def fake_wait_ready(name, cfg):
         wait_calls["n"] += 1
-        if wait_calls["n"] == 1:
+        if failure_phase == "health" and wait_calls["n"] == 1:
             raise RuntimeError("new version failed")
+
+    events = []
+
+    def fake_run(*args, **kwargs):
+        events.append(("migration", args))
+        assert args == (sys.executable, "-I", live / "run_script.py", "alembic", "upgrade", "head")
+        if failure_phase == "migration":
+            # 模拟 SQLite 非事务 DDL 场景下，迁移写过新目录的库后失败。
+            with sqlite3.connect(live / "backend" / "app.db") as conn:
+                conn.execute("DELETE FROM preserved")
+            raise RuntimeError("migration failed")
 
     monkeypatch.setattr(manage, "stage", fake_stage)
     monkeypatch.setattr(manage, "permissions", lambda root, name, path: None)
-    monkeypatch.setattr(manage, "service", lambda name, action: None)
+    monkeypatch.setattr(manage, "service", lambda name, action: events.append(("service", action)))
+    monkeypatch.setattr(manage, "run", fake_run)
     monkeypatch.setattr(manage, "stop_and_wait", lambda name, cfg: None)
     monkeypatch.setattr(manage, "wait_ready", fake_wait_ready)
 
-    with pytest.raises(RuntimeError, match="new version failed"):
+    with pytest.raises(RuntimeError, match="new version failed" if failure_phase == "health" else "migration failed"):
         manage.deploy("upgrade")
 
     assert (live / "backend" / "old.py").read_text(encoding="utf-8") == "v1"
     with sqlite3.connect(live / "backend" / "app.db") as conn:
         assert conn.execute("SELECT value FROM preserved").fetchone()[0] == "db-data"
-    assert wait_calls["n"] == 2
+    assert wait_calls["n"] == (2 if failure_phase == "health" else 1)
+    assert events[0][0] == "migration"
+    assert events[1] == ("service", "start")
 
 
 def test_shell_syntax_and_check_runtime_permission_guard(tmp_path):

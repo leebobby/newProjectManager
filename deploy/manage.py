@@ -551,7 +551,7 @@ def deploy(mode):
     user_created = False
     registered = False
     activated = False
-    progress.reset(11)
+    progress.reset(12)
     print(f"\n===== 开始{'安装' if new else '升级'}实例 {identifier}（服务名 {name}）=====", flush=True)
     try:
         if new and root.exists():
@@ -601,6 +601,8 @@ def deploy(mode):
                 activated = True
             with progress.step("设置目录与文件权限"):
                 permissions(root, name, live)
+            with progress.step("升级数据库到最新版本（自动备份并补齐缺失表）"):
+                run(cfg["python"], "-I", live / "run_script.py", "alembic", "upgrade", "head")
             if new:
                 with progress.step(f"注册系统服务 {name}"):
                     register(root, name)

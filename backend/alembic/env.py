@@ -19,6 +19,7 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from database import Base, SQLALCHEMY_DATABASE_URL  # noqa: E402
+from database_upgrade import prepare_upgrade  # noqa: E402
 import models  # noqa: E402,F401  导入即把所有表注册到 Base.metadata
 
 config = context.config
@@ -62,8 +63,25 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             render_as_batch=True,
         )
+        migration_context = context.get_context()
+        # get_revision_argument() 会把 head 解析成版本号，需检查原始目标及命令。
+        # current、stamp、downgrade 与离线 SQL 模式均不补表/备份。
+        upgrade_head = (
+            migration_context.opts.get("destination_rev") in ("head", "heads")
+            and getattr(migration_context.opts.get("fn"), "__name__", "") == "upgrade"
+        )
+        if upgrade_head:
+            current = set(migration_context.get_current_heads())
+            expected = set(context.script.get_heads())
+            prepare_upgrade(connection, target_metadata, needs_migrations=current != expected)
+            # 结束检查/建表的事务，再让 Alembic 管理每个 revision 的提交。
+            connection.commit()
         with context.begin_transaction():
             context.run_migrations()
+        if upgrade_head:
+            # 0006 等历史迁移可能删除旧结构表，按当前模型补回新结构。
+            target_metadata.create_all(bind=connection, checkfirst=True)
+            connection.commit()
 
 
 if context.is_offline_mode():
