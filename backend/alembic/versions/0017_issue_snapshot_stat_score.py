@@ -36,7 +36,8 @@ def upgrade() -> None:
     # 新库里这一列早就有了。漏守卫不是报错退出，而是 automigrate 把异常吞成一行
     # warning、**整条升级链停在这一版**，后续迁移全部静默不执行（0003 踩过）。
     bind = op.get_bind()
-    if _has_column(bind):
+    # 老库尚未启用采集时可能没有统计表，等 create_all 建表时直接带出 score。
+    if not sa.inspect(bind).has_table(_TABLE) or _has_column(bind):
         return
     with op.batch_alter_table(_TABLE) as batch:
         batch.add_column(sa.Column(_COL, sa.Float(), nullable=True))

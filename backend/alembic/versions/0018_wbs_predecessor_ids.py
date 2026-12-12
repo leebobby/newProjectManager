@@ -36,7 +36,9 @@ def upgrade() -> None:
     # 新库里这一列早就有了。漏守卫不是报错退出，而是 automigrate 把异常吞成一行
     # warning、**整条升级链停在这一版**，后续迁移全部静默不执行（0003 踩过）。
     bind = op.get_bind()
-    if _has_column(bind):
+    # 手工执行 Alembic 时还没经过 main.py 的 create_all；老库可能根本没有 WBS。
+    # 缺表与缺列不能混为一谈。表由启动时 create_all（或升级准备脚本）补齐。
+    if not sa.inspect(bind).has_table(_TABLE) or _has_column(bind):
         return
     with op.batch_alter_table(_TABLE) as batch:
         batch.add_column(sa.Column(_COL, sa.String(length=400), nullable=True,
