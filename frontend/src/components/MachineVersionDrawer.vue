@@ -24,7 +24,8 @@
   </el-select>
   <span v-else>{{selectedMachine.lifecycle}}</span>
   </el-descriptions-item>
-    <el-descriptions-item label="最近实际升级">{{latestDate(selectedMachine)||'未记录'}}</el-descriptions-item>
+    <el-descriptions-item label="是否已发货"><el-select v-if="isAdmin" :model-value="selectedMachine.is_shipped" @change="saveShipping" aria-label="机台发货状态" placeholder="待确认" size="small" style="width:110px" :disabled="saving"><el-option label="已发货" :value="true" /><el-option label="未发货" :value="false" /></el-select><span v-else>{{selectedMachine.is_shipped === true ? '已发货' : selectedMachine.is_shipped === false ? '未发货' : '待确认'}}</span></el-descriptions-item>
+  <el-descriptions-item label="最近实际升级">{{latestDate(selectedMachine)||'未记录'}}</el-descriptions-item>
   <el-descriptions-item label="下一计划版本">{{nextPlan(selectedMachine)?.to||'暂无计划'}}</el-descriptions-item>
   <el-descriptions-item label="计划升级日期">
   <span :class="{red:isOverdue(nextPlan(selectedMachine))}">{{nextPlan(selectedMachine)?.date||'—'}}</span>
@@ -317,6 +318,10 @@ async function verifyPlan(p) {
 async function cancelPlan(p) {
   try { await ElMessageBox.confirm('取消该升级计划？记录将保留。', '取消计划', {type:'warning'}) } catch { return }
   await mutate(() => machineVersionApi.cancel(props.machineId, p.id, {version:p.version}), '计划已取消并保留记录')
+}
+async function saveShipping(status) {
+  const m = selectedMachine.value
+  await mutate(() => machineVersionApi.shipping({items:[{id:m.id, version:m.version}], is_shipped:status}), '已更新发货状态')
 }
 async function saveNetwork(status) {
   const m = selectedMachine.value

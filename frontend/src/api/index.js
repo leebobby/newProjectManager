@@ -443,6 +443,7 @@ export const machineVersionApi = {
   detail: (id) => http.get(`/machine-versions/${id}`),
   distribution: (params = {}) => http.get('/machine-versions/distribution', { params }),
   network: (data) => http.patch('/machine-versions/network', data),
+  shipping: (data) => http.patch('/machine-versions/shipping', data),
   createPlan: (id, data) => http.post(`/machine-versions/${id}/plans`, data),
   updatePlan: (id, planId, data) => http.put(`/machine-versions/${id}/plans/${planId}`, data),
   result: (id, planId, data) => http.post(`/machine-versions/${id}/plans/${planId}/result`, data),

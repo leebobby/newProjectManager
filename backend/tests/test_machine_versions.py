@@ -31,7 +31,7 @@ def scenario(client, admin_headers):
         data = dict(version=p['version'], machine_version=detail()['machine']['version'], actual_date=date.today().isoformat(), result=outcome, note='实际执行')
         data.update(kwargs)
         return client.post(f"{root}/plans/{p['id']}/result", headers=admin_headers, json=data)
-    yield dict(post=post, plan=plan, detail=detail, result=result, root=root, machine=machine, releases=releases, issue=issue, project=project, customer=customer)
+    yield dict(post=post, plan=plan, detail=detail, result=result, root=root, machine=machine, releases=releases, issue=issue, project=project, customer=customer, major=major)
     client.delete(f"/api/customer-status/{machine['id']}", headers=admin_headers)
     client.delete(f"/api/customers/{customer['id']}", headers=admin_headers)
     client.delete(f"/api/major-versions/{major['id']}", headers=admin_headers)
@@ -43,6 +43,7 @@ def test_old_current_version_has_no_invented_upgrade_or_online_state(scenario):
     d = s['detail']()
     assert d['machine']['field_version'] == s['releases'][0]['version_no']
     assert d['machine']['network_status'] == '待确认'
+    assert d['machine']['is_shipped'] is None
     assert d['history'] == [] and d['plans'] == []
 
 
@@ -129,18 +130,22 @@ def test_direct_registration_is_not_actual_upgrade(client, admin_headers, scenar
     assert h['target_version'] == '历史自定义版本'
 
 
-def test_distribution_includes_unknown_excludes_factory_and_plans(client, admin_headers, scenario):
+def test_distribution_counts_only_shipped_and_groups_by_major(client, admin_headers, scenario):
     s = scenario; s['plan']()
-    assert client.patch('/api/machine-versions/network', headers=admin_headers,json={'items':[{'id':s['machine']['id'],'version':0}],'network_status':'在网'}).status_code == 200
-    data = client.get('/api/machine-versions/distribution', headers=admin_headers, params={'customer':s['customer']['code']}).json()
-    assert data['total'] == 1 and data['groups'][0]['version'] == s['releases'][0]['version_no']
+    params = {'customer':s['customer']['code']}
+    assert client.get('/api/machine-versions/distribution',headers=admin_headers,params=params).json()['total'] == 0
+    assert client.patch('/api/machine-versions/shipping', headers=admin_headers,json={'items':[{'id':s['machine']['id'],'version':0}],'is_shipped':True}).status_code == 200
+    data = client.get('/api/machine-versions/distribution', headers=admin_headers, params=params).json()
+    assert data['total'] == 1 and data['groups'][0]['version'] == s['major']['version_no']
+    assert data['groups'][0]['key'] == f"major:{s['major']['id']}"
     m = s['detail']()['machine']
+    assert m['network_status'] == '待确认'  # 发货统计独立于在网状态。
     assert client.put(f"/api/customer-status/{m['id']}", headers=admin_headers,json={'version':m['version'],'field_version':''}).status_code == 200
-    data = client.get('/api/machine-versions/distribution', headers=admin_headers,params={'customer':s['customer']['code']}).json()
+    data = client.get('/api/machine-versions/distribution', headers=admin_headers,params=params).json()
     assert data['total'] == 1 and data['known_count'] == 0 and data['groups'][0]['count'] == 1
     m = s['detail']()['machine']
-    assert client.patch('/api/machine-versions/network', headers=admin_headers,json={'items':[{'id':m['id'],'version':m['version']}],'network_status':'厂内'}).status_code == 200
-    assert client.get('/api/machine-versions/distribution', headers=admin_headers,params={'customer':s['customer']['code']}).json()['total'] == 0
+    assert client.patch('/api/machine-versions/shipping', headers=admin_headers,json={'items':[{'id':m['id'],'version':m['version']}],'is_shipped':False}).status_code == 200
+    assert client.get('/api/machine-versions/distribution', headers=admin_headers,params=params).json()['total'] == 0
 
 
 def test_network_batch_conflict_rolls_back_all(client, admin_headers, scenario):
@@ -173,6 +178,8 @@ def test_read_requires_login_and_write_requires_admin(client, admin_headers, sce
         assert client.get('/api/machine-versions/distribution',headers=h).status_code == 200
         assert client.post(s['root']+'/plans',headers=h,json={'release_version_id':s['releases'][1]['id'],'planned_date':'2027-01-01','owner':'普通用户'}).status_code == 403
         assert client.patch('/api/machine-versions/network',headers=h,json={'items':[{'id':s['machine']['id'],'version':0}],'network_status':'在网'}).status_code == 403
+        assert client.patch('/api/machine-versions/shipping',headers=h,json={'items':[{'id':s['machine']['id'],'version':0}],'is_shipped':True}).status_code == 403
+        assert client.put(f"/api/customer-status/{s['machine']['id']}",headers=h,json={'version':0,'is_shipped':True}).status_code == 403
     finally:
         client.delete(f"/api/users/{user['id']}",headers=admin_headers)
 
@@ -188,9 +195,9 @@ def test_same_version_names_in_different_projects_do_not_merge(client, admin_hea
         assert response.status_code == 200
         assert s['result'](response.json()).status_code == 200
         m = s['detail']()['machine']
-        assert client.patch('/api/machine-versions/network',headers=admin_headers,json={'items':[{'id':m['id'],'version':m['version']}],'network_status':'在网'}).status_code == 200
+        assert client.patch('/api/machine-versions/shipping',headers=admin_headers,json={'items':[{'id':m['id'],'version':m['version']}],'is_shipped':True}).status_code == 200
         data = client.get('/api/machine-versions/distribution',headers=admin_headers,params={'customer':s['customer']['code']}).json()
-        assert data['groups'][0]['key'] == f"release:{release['id']}"
+        assert data['groups'][0]['key'] == f"major:{major['id']}"
         assert data['groups'][0]['project_name'] == other['name']
         client.delete(f"/api/release-versions/{release['id']}",headers=admin_headers)
         data = client.get('/api/machine-versions/distribution',headers=admin_headers,params={'customer':s['customer']['code']}).json()
@@ -218,4 +225,76 @@ def test_old_schema_migration_preserves_current_and_leaves_history_empty(client,
             migration.upgrade();migration.upgrade()
         assert conn.exec_driver_sql('SELECT field_version, network_status, field_release_version_id FROM customer_status').one() == ('旧现场版本','待确认',None)
         assert conn.exec_driver_sql('SELECT COUNT(*) FROM machine_version_records').scalar_one() == 0
+    engine.dispose()
+
+
+def test_shipping_aggregates_release_versions_and_keeps_unknowns(client, admin_headers, scenario):
+    s = scenario
+    extras = []
+    def create(version, shipped, network):
+        m = s['post']('/customer-status', {'machine_id':'SHIP-'+uuid4().hex[:10], 'battlefield':s['customer']['code'],
+                'current_stage':'Tier1', 'customer_status':'测试', 'field_version':version,
+                'is_shipped':shipped, 'network_status':network})
+        extras.append(m['id'])
+        return m
+    try:
+        assert client.put(f"/api/customer-status/{s['machine']['id']}",headers=admin_headers,json={'version':0,'is_shipped':True}).status_code == 200
+        create(s['releases'][1]['version_no'],True,'已退网')
+        create(s['releases'][2]['version_no'],False,'在网')
+        create('无法匹配的自定义版本',True,'厂内')
+        create('',True,'待确认')
+        create(s['releases'][0]['version_no'],None,'在网')
+        data = client.get('/api/machine-versions/distribution',headers=admin_headers,params={'customer':s['customer']['code']}).json()
+        assert data['total'] == 4 and data['known_count'] == 2
+        assert data['unconfirmed_count'] == 1
+        assert len(data['groups']) == 2
+        assert sum(g['count'] for g in data['groups']) == data['total']
+        major = next(g for g in data['groups'] if g['key'] == f"major:{s['major']['id']}")
+        assert major['count'] == 2
+        assert next(g for g in data['groups'] if not g['version'])['count'] == 2
+    finally:
+        for mid in extras:
+            client.delete(f'/api/customer-status/{mid}',headers=admin_headers)
+
+
+def test_shipping_batch_conflict_rolls_back_and_current_major_matches(client, admin_headers, scenario):
+    s = scenario
+    response = client.patch('/api/machine-versions/shipping',headers=admin_headers,json={
+        'items':[{'id':s['machine']['id'],'version':0},{'id':99999999,'version':0}], 'is_shipped':True})
+    assert response.status_code == 404
+    assert s['detail']()['machine']['is_shipped'] is None
+    changed = client.put(f"/api/customer-status/{s['machine']['id']}",headers=admin_headers,json={
+        'version':0,'is_shipped':True,'field_version':s['major']['version_no']})
+    assert changed.status_code == 200, changed.text
+    data = client.get('/api/machine-versions/distribution',headers=admin_headers,params={'customer':s['customer']['code']}).json()
+    assert data['groups'][0]['key'] == f"major:{s['major']['id']}"
+    response = client.patch('/api/machine-versions/shipping',headers=admin_headers,json={
+        'items':[{'id':s['machine']['id'],'version':0}], 'is_shipped':False})
+    assert response.status_code == 409
+    assert s['detail']()['machine']['is_shipped'] is True
+
+
+def test_shipping_migration_preserves_old_fields_and_backfills_major_snapshot(client, tmp_path):
+    import importlib.util
+    from pathlib import Path
+    import sqlalchemy as sa
+    from alembic.operations import Operations
+    from alembic.migration import MigrationContext
+    source = Path(__file__).resolve().parents[1]/'alembic/versions/0026_machine_shipping_major.py'
+    spec = importlib.util.spec_from_file_location('shipping_migration',source)
+    migration = importlib.util.module_from_spec(spec);spec.loader.exec_module(migration)
+    engine = sa.create_engine('sqlite:///'+str(tmp_path/'shipping.db'))
+    with engine.begin() as conn:
+        conn.exec_driver_sql('CREATE TABLE major_versions (id INTEGER PRIMARY KEY, version_no TEXT)')
+        conn.exec_driver_sql("INSERT INTO major_versions VALUES (4,'SPC120')")
+        conn.exec_driver_sql('CREATE TABLE release_versions (id INTEGER PRIMARY KEY, major_version_id INTEGER)')
+        conn.exec_driver_sql('INSERT INTO release_versions VALUES (8,4)')
+        conn.exec_driver_sql('CREATE TABLE customer_status (id INTEGER PRIMARY KEY, field_version TEXT, network_status TEXT)')
+        conn.exec_driver_sql("INSERT INTO customer_status VALUES (1,'SPC121','在网')")
+        conn.exec_driver_sql('CREATE TABLE machine_version_records (id INTEGER PRIMARY KEY, release_version_id INTEGER, note TEXT)')
+        conn.exec_driver_sql("INSERT INTO machine_version_records VALUES (2,8,'原有升级说明')")
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.upgrade();migration.upgrade()
+        assert conn.exec_driver_sql('SELECT field_version, network_status, is_shipped FROM customer_status').one() == ('SPC121','在网',None)
+        assert conn.exec_driver_sql('SELECT major_version_id, major_version_no, note FROM machine_version_records').one() == (4,'SPC120','原有升级说明')
     engine.dispose()

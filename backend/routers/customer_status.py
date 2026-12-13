@@ -31,7 +31,7 @@ from notify import dispatch
 
 router = APIRouter(prefix="/api/customer-status", tags=["customer-status"])
 
-_ADMIN_ONLY_FIELDS = {"model", "current_stage", "field_version", "attention_level", "issue_url", "network_status"}
+_ADMIN_ONLY_FIELDS = {"model", "current_stage", "field_version", "attention_level", "issue_url", "network_status", "is_shipped"}
 _USER_FIELDS = {"customer_status", "recent_focus", "key_issues", "milestones_json"}
 
 

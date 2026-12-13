@@ -93,7 +93,7 @@ with engine.begin() as c:
     run(root, "-m", "alembic", "upgrade", "head")
     assert list(root.glob("app.db.before-upgrade-*.bak")) == backups
     with sqlite3.connect(root / "app.db") as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0025_machine_version_history",)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0026_machine_shipping_major",)
         for table, column, value in (("customers", "code", "保留客户"),
                                      ("specials", "name", "保留专项"),
                                      ("iteration_requirements", "title", "保留需求")):

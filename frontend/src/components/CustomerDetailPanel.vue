@@ -84,7 +84,7 @@
               :name="String(m.id)"
             >
               <div class="machine-pane">
-                <div class="block"><div class="block-head"><span>现场版本</span><el-button link type="primary" @click="versionMachineId=m.id; versionDrawerVisible=true">{{m.field_version || '未填写 · 查看版本详情'}}</el-button><span class="muted-hint">{{m.network_status || '待确认'}}</span></div></div>
+                <div class="block"><div class="block-head"><span>现场版本</span><el-button link type="primary" @click="versionMachineId=m.id; versionDrawerVisible=true">{{m.field_version || '未填写 · 查看版本详情'}}</el-button><span class="muted-hint">{{m.network_status || '待确认'}} · {{m.is_shipped === true ? '已发货' : m.is_shipped === false ? '未发货' : '发货待确认'}}</span></div></div>
                 <!-- 里程碑 -->
                 <div class="block">
                   <div class="block-head">
