@@ -66,6 +66,8 @@ class CustomerStatus(Base):
     model = Column(String(128), default="", comment="型号")
     current_stage = Column(String(128), nullable=False, comment="当前阶段")
     field_version = Column(String(128), default="", comment="现场版本")
+    field_release_version_id = Column(Integer, ForeignKey("release_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    network_status = Column(String(16), nullable=False, default="待确认", comment="待确认 / 在网 / 厂内 / 已退网")
     attention_level = Column(Integer, default=0, comment="近期关注度: 0 未评估 / 1-5 星")
     customer_status = Column(String(256), nullable=False, comment="当前进展")
     recent_focus = Column(Text, default="", comment="近期现场关键诉求")
@@ -88,6 +90,32 @@ class CustomerStatus(Base):
         "CustomerIssue", back_populates="machine_status",
         cascade="all, delete-orphan", order_by="CustomerIssue.sort_order",
     )
+
+
+class MachineVersionRecord(Base):
+    """机台升级计划、实际履历和登记更正；历史不随版本主数据删除。"""
+    __tablename__ = "machine_version_records"
+
+    id = Column(Integer, primary_key=True)
+    machine_status_id = Column(Integer, ForeignKey("customer_status.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(16), nullable=False)
+    plan_id = Column(Integer, ForeignKey("machine_version_records.id", ondelete="SET NULL"), nullable=True)
+    release_version_id = Column(Integer, ForeignKey("release_versions.id", ondelete="SET NULL"), nullable=True)
+    project_name = Column(String(256), default="")
+    from_version = Column(String(128), default="")
+    target_version = Column(String(128), nullable=False, default="")
+    planned_date = Column(String(10), default="")
+    actual_date = Column(String(10), default="")
+    owner = Column(String(128), default="")
+    status = Column(String(16), nullable=False, default="待升级")
+    verification = Column(String(16), default="")
+    note = Column(Text, default="")
+    issue_ids_json = Column(Text, nullable=False, default="[]")
+    changes_json = Column(Text, nullable=False, default="[]")
+    version = Column(Integer, nullable=False, default=0)
+    operator = Column(String(128), default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class CustomerIssue(Base):

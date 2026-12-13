@@ -84,6 +84,7 @@
               :name="String(m.id)"
             >
               <div class="machine-pane">
+                <div class="block"><div class="block-head"><span>现场版本</span><el-button link type="primary" @click="versionMachineId=m.id; versionDrawerVisible=true">{{m.field_version || '未填写 · 查看版本详情'}}</el-button><span class="muted-hint">{{m.network_status || '待确认'}}</span></div></div>
                 <!-- 里程碑 -->
                 <div class="block">
                   <div class="block-head">
@@ -509,6 +510,7 @@
         <el-button type="primary" :loading="milestoneDialog.saving" @click="saveMilestones">保存</el-button>
       </template>
     </el-dialog>
+    <MachineVersionDrawer v-model="versionDrawerVisible" :machine-id="versionMachineId" @changed="loadMachines" />
   </div>
 </template>
 
@@ -524,8 +526,11 @@ import { auth } from '../store/auth'
 import HistoryActions from './HistoryActions.vue'
 import CustomerIssueCell from './CustomerIssueCell.vue'
 import CustomerLicenseTable from './CustomerLicenseTable.vue'
+import MachineVersionDrawer from './MachineVersionDrawer.vue'
 import MilestoneTimeline from './MilestoneTimeline.vue'
 
+const versionDrawerVisible = ref(false)
+const versionMachineId = ref(null)
 const router = useRouter()
 const route = useRoute()
 
