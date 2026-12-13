@@ -4,7 +4,7 @@
   <el-button @click="load">刷新统计</el-button>
   </div>
   <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-  <el-alert v-if="unconfirmed.length" :title="`当前筛选范围有 ${unconfirmed.length} 台机台的在网情况待确认，暂未计入饼图。`" type="warning" show-icon :closable="false" style="margin-bottom:16px" />
+  <el-alert v-if="unconfirmed.length" :title="`当前筛选范围有 ${unconfirmed.length} 台机台的发货状态待确认，暂未计入饼图。`" type="warning" show-icon :closable="false" style="margin-bottom:16px" />
 
       <el-card shadow="never" style="margin-bottom:16px">
        <div class="toolbar" style="margin-bottom:10px">
@@ -31,26 +31,26 @@
   </el-select>
   <el-button @click="clearFilters">清空筛选</el-button>
   </div>
-       <div class="small-note">统计口径：机台在网情况标记为「在网」；厂内、已退网和待确认不计入。按当前实际安装版本统计，计划版本不计入；未填写版本单独统计。</div>
+       <div class="small-note">统计口径：仅统计标记为「已发货」的机台，按当前实际版本所属的大版本汇总；计划版本不计入，无法关联的大版本单独列出。</div>
       </el-card>
       <div class="stats">
   <div class="stat">
-  <div class="stat-label">统计范围内在网机台</div>
-  <div class="stat-value">{{onlineMachines.length}}<small>台</small>
+  <div class="stat-label">统计范围内已发货机台</div>
+  <div class="stat-value">{{shippedMachines.length}}<small>台</small>
   </div>
   </div>
   <div class="stat">
-  <div class="stat-label">已填写现场版本</div>
-  <div class="stat-value">{{onlineMachines.filter(m=>m.current).length}}<small>台</small>
+  <div class="stat-label">已关联大版本</div>
+  <div class="stat-value">{{shippedMachines.filter(m=>m.major_version_no).length}}<small>台</small>
   </div>
   </div>
   <div class="stat">
-  <div class="stat-label">未填写现场版本</div>
-  <div class="stat-value">{{onlineMachines.filter(m=>!m.current).length}}<small>台</small>
+  <div class="stat-label">未关联大版本</div>
+  <div class="stat-value">{{shippedMachines.filter(m=>!m.major_version_no).length}}<small>台</small>
   </div>
   </div>
   <div class="stat">
-  <div class="stat-label">在用版本种类（按项目区分）</div>
+  <div class="stat-label">已使用的大版本种类（按项目区分）</div>
   <div class="stat-value">{{groups.filter(g=>g.version).length}}<small>类</small>
   </div>
   </div>
@@ -58,15 +58,15 @@
       <el-card shadow="never">
        <div class="chart-grid">
   <div>
-  <div class="chart-title">在网机台版本分布</div>
+  <div class="chart-title">已发货机台大版本分布</div>
   <div class="small-note">{{filters.project||'全部项目'}} · {{filters.customer||'全部客户'}}　点击扇区查看机台</div>
-  <div ref="pieEl" class="chart" aria-label="在网版本分布饼图">
+  <div ref="pieEl" class="chart" aria-label="已发货机台大版本分布饼图">
   </div>
   </div>
         <div>
-  <div class="chart-title" style="margin-bottom:16px">版本统计明细</div>
+  <div class="chart-title" style="margin-bottom:16px">大版本统计明细</div>
   <el-table :data="groups" border stripe @row-click="selectGroup" :row-class-name="({row})=>row.key===selectedKey?'selected-version':''" style="cursor:pointer">
-  <el-table-column label="当前版本" min-width="165">
+  <el-table-column label="所属大版本" min-width="165">
   <template #default="{row}">
   <span class="color-dot" :style="{background:row.color}">
   </span>{{row.label}}</template>
@@ -82,13 +82,13 @@
   </template>
   </el-table-column>
   </el-table>
-  <div class="small-note" style="margin-top:12px">占比以筛选范围内全部在网机台为分母，包含未填写版本的机台。同名版本按项目分别计算。</div>
+  <div class="small-note" style="margin-top:12px">占比以筛选范围内全部已发货机台为分母，包含未关联大版本的机台。同名大版本按项目分别计算。</div>
   </div>
        </div>
       </el-card>
       <el-card shadow="never" class="distribution-detail">
   <div class="selection-bar">
-  <strong>{{selectedKey?(groups.find(g=>g.key===selectedKey)?.label||'所选版本')+' · 机台清单':'全部在网机台清单'}}</strong>
+  <strong>{{selectedKey?(groups.find(g=>g.key===selectedKey)?.label||'所选大版本')+' · 机台清单':'全部已发货机台清单'}}</strong>
   <el-tag size="small" effect="plain">{{detailMachines.length}} 台</el-tag>
   <el-button v-if="selectedKey" link type="primary" @click="selectedKey=''">显示全部版本</el-button>
   </div>
@@ -101,6 +101,7 @@
   </el-table-column>
   <el-table-column prop="model" label="型号" width="115">
   </el-table-column>
+  <el-table-column prop="major_version_no" label="所属大版本" width="145"><template #default="{row}">{{row.major_version_no || '未关联大版本'}}</template></el-table-column>
   <el-table-column label="当前版本" width="145">
   <template #default="{row}">
   <el-button link type="primary" @click="openMachine(row)">{{row.current||'未填写 · 查看详情'}}</el-button>
@@ -121,12 +122,11 @@
      
 <el-card v-if="unconfirmed.length" shadow="never" class="distribution-detail">
  <div class="selection-bar">
-  <strong>在网情况待确认</strong>
-  <span class="small-note">旧机台不自动推断，管理员可批量确认</span>
+  <strong>发货状态待确认</strong>
+  <span class="small-note">发货状态由管理员确认，可在总览逐台修改或在此批量标记</span>
   <template v-if="isAdmin">
-  <el-button size="small" type="primary" :disabled="!pendingSelection.length" :loading="saving" @click="markNetwork('在网')">标记为在网</el-button>
-  <el-button size="small" :disabled="!pendingSelection.length" :loading="saving" @click="markNetwork('厂内')">标记为厂内</el-button>
-  <el-button size="small" :disabled="!pendingSelection.length" :loading="saving" @click="markNetwork('已退网')">标记为已退网</el-button>
+  <el-button size="small" type="primary" :disabled="!pendingSelection.length" :loading="saving" @click="markShipping(true)">标记为已发货</el-button>
+  <el-button size="small" :disabled="!pendingSelection.length" :loading="saving" @click="markShipping(false)">标记为未发货</el-button>
   </template>
   </div>
  <el-table :data="unconfirmed" border stripe row-key="id" @selection-change="pendingSelection=$event">
@@ -161,18 +161,18 @@ const customers = computed(() => [...new Set(machines.value.map(m => m.customer)
 const models = computed(() => [...new Set(machines.value.map(m => m.model).filter(Boolean))].sort())
 const filtered = computed(() => machines.value.filter(m => (!filters.value.project || m.project === filters.value.project) &&
   (!filters.value.customer || m.customer === filters.value.customer) && (!filters.value.model || m.model === filters.value.model)))
-const onlineMachines = computed(() => filtered.value.filter(m => m.network_status === '在网'))
-const unconfirmed = computed(() => filtered.value.filter(m => m.network_status === '待确认'))
+const shippedMachines = computed(() => filtered.value.filter(m => m.is_shipped === true))
+const unconfirmed = computed(() => filtered.value.filter(m => m.is_shipped == null))
 const groups = computed(() => {
   const grouped = new Map()
-  for (const m of onlineMachines.value) {
-    if (!grouped.has(m.group_key)) grouped.set(m.group_key,{key:m.group_key,version:m.current,project:m.project,label:`${m.project} / ${m.current || '未填写'}`,count:0})
+  for (const m of shippedMachines.value) {
+    if (!grouped.has(m.group_key)) grouped.set(m.group_key,{key:m.group_key,version:m.major_version_no,project:m.project,label:`${m.project} / ${m.major_version_no || '未关联大版本'}`,count:0})
     grouped.get(m.group_key).count++
   }
   return [...grouped.values()].sort((a,b) => a.project.localeCompare(b.project) || a.version.localeCompare(b.version,undefined,{numeric:true})).map((g,i)=>({...g,color:g.version?palette[i%palette.length]:'#909399'}))
 })
-const detailMachines = computed(() => onlineMachines.value.filter(m => !selectedKey.value || m.group_key === selectedKey.value))
-const percent = count => onlineMachines.value.length ? (count*100/onlineMachines.value.length).toFixed(1) : '0.0'
+const detailMachines = computed(() => shippedMachines.value.filter(m => !selectedKey.value || m.group_key === selectedKey.value))
+const percent = count => shippedMachines.value.length ? (count*100/shippedMachines.value.length).toFixed(1) : '0.0'
 function latestDate(m) { return m.latest_upgrade_date }
 function nextPlan(m) { return m.next_plan ? {...m.next_plan,to:m.next_plan.target_version,date:m.next_plan.planned_date} : null }
 function isOverdue(p) { return !!p?.overdue }
@@ -199,19 +199,19 @@ function renderChart() {
     type:'pie',radius:'68%',center:['50%','52%'],selectedMode:'single',selectedOffset:8,
     label:{fontSize:11,lineHeight:17,formatter:p=>`${p.name}\n${p.value} 台 · ${percent(p.value)}%`},
     itemStyle:{borderColor:'#fff',borderWidth:2},data:groups.value.map(g=>({name:g.label,value:g.count,key:g.key,selected:g.key===selectedKey.value,itemStyle:{color:g.color}}))
-  }],graphic:groups.value.length?[]:[{type:'text',left:'center',top:'middle',style:{text:'此筛选范围暂无已确认的在网机台',fill:'#909399',fontSize:13}}]},true)
+  }],graphic:groups.value.length?[]:[{type:'text',left:'center',top:'middle',style:{text:'此筛选范围暂无已发货机台',fill:'#909399',fontSize:13}}]},true)
   chart.resize()
 }
 function selectGroup(g) { selectedKey.value=selectedKey.value===g.key?'':g.key;nextTick(renderChart) }
 function filterChanged() { selectedKey.value='';nextTick(renderChart) }
 function clearFilters() { filters.value={project:'',customer:'',model:''};filterChanged() }
-async function markNetwork(status) {
+async function markShipping(status) {
   const items=pendingSelection.value.map(m=>({id:m.id,version:m.version}))
   if(!items.length||saving.value)return
-  try { await ElMessageBox.confirm(`将所选 ${items.length} 台机台标记为「${status}」？`,'确认在网情况',{type:'info'}) } catch{return}
+  try { await ElMessageBox.confirm(`将所选 ${items.length} 台机台标记为「${status ? '已发货' : '未发货'}」？`,'确认发货状态',{type:'info'}) } catch{return}
   saving.value=true
-  try { await machineVersionApi.network({items,network_status:status});await load();emit('changed');ElMessage.success('已更新在网情况') }
-  catch(e){ElMessage.error(apiError(e,'更新在网情况失败'));if(e.response?.status===409)await load()}
+  try { await machineVersionApi.shipping({items,is_shipped:status});await load();emit('changed');ElMessage.success('已更新发货状态') }
+  catch(e){ElMessage.error(apiError(e,'更新发货状态失败'));if(e.response?.status===409)await load()}
   finally{saving.value=false}
 }
 watch(groups,()=>nextTick(renderChart))

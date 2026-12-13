@@ -76,6 +76,7 @@ class CustomerStatusBase(BaseModel):
     current_stage: str
     field_version: Optional[str] = ""
     network_status: Literal["待确认", "在网", "厂内", "已退网"] = "待确认"
+    is_shipped: Optional[bool] = None
     attention_level: Optional[int] = 0
     customer_status: str
     recent_focus: Optional[str] = ""
@@ -101,6 +102,7 @@ class CustomerStatusUpdate(BaseModel):
     current_stage: Optional[str] = None
     field_version: Optional[str] = None
     network_status: Optional[Literal["待确认", "在网", "厂内", "已退网"]] = None
+    is_shipped: Optional[bool] = None
     attention_level: Optional[int] = None
     issue_url: Optional[str] = None
     customer_status: Optional[str] = None
@@ -332,6 +334,7 @@ class CustomerMachineOut(BaseModel):
     customer_status: Optional[str] = ""
     field_version: Optional[str] = ""
     network_status: str = "待确认"
+    is_shipped: Optional[bool] = None
     field_release_version_id: Optional[int] = None
     attention_level: Optional[int] = 0
     milestones_json: Optional[str] = ""

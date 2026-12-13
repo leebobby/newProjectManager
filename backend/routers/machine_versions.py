@@ -55,6 +55,11 @@ class NetworkInput(BaseModel):
     network_status: Literal['待确认', '在网', '厂内', '已退网']
 
 
+class ShippingInput(BaseModel):
+    items: list[NetworkItem] = Field(min_length=1, max_length=1000)
+    is_shipped: bool
+
+
 def _machine(db, mid):
     m = db.get(models.CustomerStatus, mid)
     if not m:
@@ -89,12 +94,14 @@ def record_registration_change(db, m, old, user):
     db.add(models.MachineVersionRecord(machine_status_id=m.id, kind='correction',
         from_version=old or '', target_version=m.field_version or '', release_version_id=m.field_release_version_id,
         project_name=release.major_version.project.name if release and release.major_version.project else '',
+        major_version_id=release.major_version_id if release else None,
+        major_version_no=release.major_version.version_no if release and release.major_version else '',
         status='登记更正', verification='不适用', operator=user.username,
         note='现场版本登记更正；实际升级日期未记录，不作为升级完成记录。'))
 
 
 def _out(row):
-    fields = ('id', 'machine_status_id', 'kind', 'plan_id', 'release_version_id', 'project_name', 'from_version',
+    fields = ('id', 'machine_status_id', 'kind', 'plan_id', 'release_version_id', 'major_version_id', 'major_version_no', 'project_name', 'from_version',
               'target_version', 'planned_date', 'actual_date', 'owner', 'status', 'verification', 'note', 'version', 'operator')
     result = {k: getattr(row, k) for k in fields}
     result.update(issue_ids=json.loads(row.issue_ids_json or '[]'), changes=json.loads(row.changes_json or '[]'),
@@ -140,6 +147,11 @@ def network(p: NetworkInput, request: Request, db: Session = Depends(get_db), us
 def distribution(project: str = '', customer: str = '', model: str = '', db: Session = Depends(get_db)):
     releases = db.query(models.ReleaseVersion).options(joinedload(models.ReleaseVersion.major_version).joinedload(models.MajorVersion.project)).all()
     by_id = {r.id: r for r in releases}
+    majors = db.query(models.MajorVersion).options(joinedload(models.MajorVersion.project)).all()
+    major_by_id = {m.id: m for m in majors}
+    major_by_name = {}
+    for major in majors:
+        major_by_name.setdefault(major.version_no, []).append(major)
     by_name = {}
     for r in releases:
         by_name.setdefault(r.version_no, []).append(r)
@@ -160,24 +172,40 @@ def distribution(project: str = '', customer: str = '', model: str = '', db: Ses
         snapshot = snapshot if snapshot and snapshot.target_version == m.field_version else None
         if not rv and not snapshot and len(by_name.get(m.field_version, [])) == 1:
             rv = by_name[m.field_version][0]
-        mv = rv.major_version if rv else None
+        mv = rv.major_version if rv else (major_by_id.get(snapshot.major_version_id) if snapshot else None)
+        if not mv and not (snapshot and (snapshot.project_name or snapshot.major_version_no)) and len(major_by_name.get(m.field_version, [])) == 1:
+            mv = major_by_name[m.field_version][0]
+        major_no = mv.version_no if mv else (snapshot.major_version_no if snapshot else '')
         project_name = mv.project.name if mv and mv.project else (snapshot.project_name if snapshot and snapshot.project_name else '未关联项目')
-        key = f'release:{rv.id}' if rv else f'legacy:{project_name}:{m.field_version or "__unknown__"}'
+        key = f'major:{mv.id}' if mv else (f'major-snapshot:{project_name}:{major_no}' if major_no else f'major-unknown:{project_name}')
         if (project and project != project_name) or (customer and customer != m.battlefield) or (model and model != m.model):
             continue
         next_plan = sorted(plans.get(m.id, []), key=lambda p: (p.planned_date, p.id))
         item = schemas.CustomerStatusOut.model_validate(m).model_dump(mode='json')
-        item.update(project_name=project_name, group_key=key, latest_upgrade_date=latest.get(m.id, ''),
+        item.update(project_name=project_name, group_key=key, major_version_no=major_no,
+                    major_version_id=mv.id if mv else None, latest_upgrade_date=latest.get(m.id, ''),
                     next_plan=_out(next_plan[0]) if next_plan else None)
         rows.append(item)
-        if m.network_status == '在网':
-            group = groups.setdefault(key, dict(key=key, version=m.field_version or '', project_name=project_name,
-                                               label=f'{project_name} / {m.field_version or "未填写"}', count=0))
+        if m.is_shipped is True:
+            group = groups.setdefault(key, dict(key=key, version=major_no, project_name=project_name,
+                                               label=f'{project_name} / {major_no or "未关联大版本"}', count=0))
             group['count'] += 1
-    online = [m for m in rows if m['network_status'] == '在网']
+    shipped = [m for m in rows if m['is_shipped'] is True]
     return {'groups': sorted(groups.values(), key=lambda g: (g['project_name'], g['version'])),
-            'machines': rows, 'total': len(online), 'known_count': sum(bool(m['field_version']) for m in online),
-            'unconfirmed_count': sum(m['network_status'] == '待确认' for m in rows)}
+            'machines': rows, 'total': len(shipped), 'known_count': sum(bool(m['major_version_no']) for m in shipped),
+            'unconfirmed_count': sum(m['is_shipped'] is None for m in rows)}
+
+
+@router.patch('/shipping')
+def shipping(p: ShippingInput, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+    if len({x.id for x in p.items}) != len(p.items):
+        raise HTTPException(400, '机台不可重复')
+    for item in p.items:
+        machine = _machine(db, item.id)
+        _claim(db, models.CustomerStatus, item.id, item.version)
+        machine.is_shipped = p.is_shipped
+    _save_log(db, user, request, '批量标记发货状态：' + ('已发货' if p.is_shipped else '未发货'), p.items[0].id)
+    return {'ok': True}
 
 
 @router.get('/{mid}')
@@ -199,6 +227,7 @@ def create_plan(mid: int, p: PlanInput, request: Request, db: Session = Depends(
         raise HTTPException(400, '目标版本与当前实际版本相同')
     row = models.MachineVersionRecord(machine_status_id=mid, kind='plan', release_version_id=rv.id,
         target_version=rv.version_no, project_name=rv.major_version.project.name if rv.major_version.project else '',
+        major_version_id=rv.major_version_id, major_version_no=rv.major_version.version_no,
         planned_date=p.planned_date.isoformat(), owner=p.owner.strip(), note=p.note,
         issue_ids_json=json.dumps(list(dict.fromkeys(p.issue_ids))), operator=user.username)
     db.add(row)
@@ -221,6 +250,7 @@ def update_plan(mid: int, rid: int, p: PlanInput, request: Request, db: Session 
                     'old_owner': row.owner, 'new_owner': p.owner.strip(), 'old_note': row.note, 'new_note': p.note})
     row.release_version_id, row.target_version = rv.id, rv.version_no
     row.project_name = rv.major_version.project.name if rv.major_version.project else ''
+    row.major_version_id, row.major_version_no = rv.major_version_id, rv.major_version.version_no
     row.planned_date, row.owner, row.note = p.planned_date.isoformat(), p.owner.strip(), p.note
     row.issue_ids_json, row.changes_json = json.dumps(list(dict.fromkeys(p.issue_ids))), json.dumps(changes, ensure_ascii=False)
     _save_log(db, user, request, '调整升级计划', mid)
@@ -243,6 +273,7 @@ def result(mid: int, rid: int, p: ResultInput, request: Request, db: Session = D
     row = models.MachineVersionRecord(machine_status_id=mid, kind='upgrade', plan_id=rid,
         from_version=m.field_version or '', target_version=plan.target_version, release_version_id=plan.release_version_id,
         project_name=plan.project_name, actual_date=p.actual_date.isoformat(), owner=plan.owner, status=p.result,
+        major_version_id=plan.major_version_id, major_version_no=plan.major_version_no,
         verification='待验证' if p.result == '成功' else '不适用', note=p.note,
         issue_ids_json=plan.issue_ids_json, operator=user.username)
     db.add(row)

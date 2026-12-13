@@ -36,6 +36,15 @@
         </el-table-column>
         <el-table-column prop="model" label="型号" width="120" align="center" sortable />
 
+        <el-table-column label="是否已发货" width="125" align="center">
+          <template #default="{ row }">
+            <el-select v-if="isAdmin && editMode" :model-value="row.is_shipped" size="small" placeholder="待确认" aria-label="是否已发货" @change="v => onShippingChange(row, v)">
+              <el-option label="已发货" :value="true" /><el-option label="未发货" :value="false" />
+            </el-select>
+            <el-tag v-else size="small" :type="row.is_shipped === true ? 'success' : 'info'">{{row.is_shipped === true ? '已发货' : row.is_shipped === false ? '未发货' : '待确认'}}</el-tag>
+          </template>
+        </el-table-column>
+
         <el-table-column prop="current_stage" label="当前阶段" width="160" align="center" sortable>
           <template #default="{ row }">
             <el-select v-if="isAdmin && editMode" :model-value="row.current_stage" size="small" @change="(v) => onStageChange(row, v)">
@@ -169,7 +178,7 @@
           <HardwareClearance v-if="pageTab === 'hardware'" :focus-machine="hwFocusMachine" />
         </KeepAlive>
       </el-tab-pane>
-      <el-tab-pane label="在网版本分布" name="distribution">
+      <el-tab-pane label="已发货版本分布" name="distribution">
         <MachineVersionDistribution v-if="pageTab === 'distribution'" ref="distributionRef" @open="openMachineVersion" @changed="load" />
       </el-tab-pane>
     </el-tabs>
@@ -210,6 +219,7 @@
             <el-option v-for="value in modelOptions" :key="value" :value="value" :label="value" />
           </el-select>
         </el-form-item>
+        <el-form-item label="是否已发货"><el-select v-model="form.is_shipped" placeholder="待确认" style="width:100%"><el-option label="已发货" :value="true" /><el-option label="未发货" :value="false" /></el-select></el-form-item>
         <el-form-item label="在网情况"><el-select v-model="form.network_status" style="width:100%"><el-option v-for="s in ['待确认','在网','厂内','已退网']" :key="s" :label="s" :value="s" /></el-select></el-form-item>
         <el-form-item label="当前阶段">
           <el-select v-model="form.current_stage" placeholder="请选择" style="width:100%">
@@ -292,7 +302,7 @@ const showCompleted = ref(false)    // 关键事务/软件类问题是否显示�
 
 const modelConfig = ref([])
 const modelOptions = computed(() => [...new Set([...modelConfig.value, ...(form.model ? [form.model] : [])])])
-const ADMIN_FIELDS = ['network_status', 'model', 'current_stage', 'field_version', 'attention_level', 'issue_url']
+const ADMIN_FIELDS = ['is_shipped', 'network_status', 'model', 'current_stage', 'field_version', 'attention_level', 'issue_url']
 // recent_focus / key_issues 已迁到 customer_issues 表，不再随机台一起提交
 const USER_FIELDS  = ['customer_status']
 
@@ -301,7 +311,7 @@ const versionOptions = computed(() => versions.value)
 function defaultForm() {
   return {
     machine_id: '', battlefield: '', model: '',
-    current_stage: '', field_version: '', network_status: '待确认',
+    current_stage: '', field_version: '', network_status: '待确认', is_shipped: null,
     attention_level: 0, customer_status: '', issue_url: '',
   }
 }
@@ -566,6 +576,18 @@ async function onStageChange(row, value) {
     ElMessage.success('已保存')
   } catch (e) {
     row.current_stage = original
+    if (e.response?.status !== 409) ElMessage.error(e.response?.data?.detail || '保存失败')
+    else load()
+  }
+}
+
+async function onShippingChange(row, value) {
+  try {
+    const { data } = await customerStatusApi.update(row.id, { is_shipped: value, version: row.version })
+    Object.assign(row, data)
+    distributionRef.value?.load()
+    ElMessage.success('已更新发货状态')
+  } catch (e) {
     if (e.response?.status !== 409) ElMessage.error(e.response?.data?.detail || '保存失败')
     else load()
   }
