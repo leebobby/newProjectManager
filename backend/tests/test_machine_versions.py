@@ -56,6 +56,7 @@ def test_planning_edit_cancel_preserves_current_and_audit(client, admin_headers,
     assert edited['version'] == p['version'] + 1
     assert edited['changes'][0]['old_date'] == '2027-01-15'
     assert edited['changes'][0]['new_date'] == '2027-02-01'
+    assert edited['changes'][0]['at'].endswith('+08:00')
     assert client.post(f"{s['root']}/plans/{p['id']}/cancel", headers=admin_headers, json={'version': edited['version']}).status_code == 200
     assert s['detail']()['plans'][0]['status'] == '已取消'
     assert s['detail']()['history'] == []

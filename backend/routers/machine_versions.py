@@ -215,7 +215,7 @@ def update_plan(mid: int, rid: int, p: PlanInput, request: Request, db: Session 
     rv = _release(db, p.release_version_id)
     _claim(db, models.MachineVersionRecord, rid, p.version)
     changes = json.loads(row.changes_json or '[]')
-    changes.append({'at': datetime.now().isoformat(timespec='seconds'), 'operator': user.username,
+    changes.append({'at': iso_local(datetime.utcnow()), 'operator': user.username,
                     'old_date': row.planned_date, 'new_date': p.planned_date.isoformat(),
                     'old_version': row.target_version, 'new_version': rv.version_no,
                     'old_owner': row.owner, 'new_owner': p.owner.strip(), 'old_note': row.note, 'new_note': p.note})
