@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -75,6 +75,7 @@ class CustomerStatusBase(BaseModel):
     model: Optional[str] = ""
     current_stage: str
     field_version: Optional[str] = ""
+    network_status: Literal["待确认", "在网", "厂内", "已退网"] = "待确认"
     attention_level: Optional[int] = 0
     customer_status: str
     recent_focus: Optional[str] = ""
@@ -99,6 +100,7 @@ class CustomerStatusUpdate(BaseModel):
     model: Optional[str] = None
     current_stage: Optional[str] = None
     field_version: Optional[str] = None
+    network_status: Optional[Literal["待确认", "在网", "厂内", "已退网"]] = None
     attention_level: Optional[int] = None
     issue_url: Optional[str] = None
     customer_status: Optional[str] = None
@@ -109,6 +111,7 @@ class CustomerStatusUpdate(BaseModel):
 
 class CustomerStatusOut(CustomerStatusBase):
     id: int
+    field_release_version_id: Optional[int] = None
     customer_id: Optional[int] = None
     version: int
     updated_at: LocalDT
@@ -328,6 +331,8 @@ class CustomerMachineOut(BaseModel):
     current_stage: Optional[str] = ""
     customer_status: Optional[str] = ""
     field_version: Optional[str] = ""
+    network_status: str = "待确认"
+    field_release_version_id: Optional[int] = None
     attention_level: Optional[int] = 0
     milestones_json: Optional[str] = ""
     version: int

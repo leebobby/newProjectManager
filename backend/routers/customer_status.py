@@ -5,7 +5,7 @@
 - 新增 POST / 删除 DELETE：仅 admin
 - 编辑 PUT：
     机台编号 / 客户(battlefield) —— 创建后锁定
-    model / current_stage / field_version / attention_level —— 仅 admin 可改
+    model / current_stage / field_version / attention_level / network_status —— 仅 admin 可改
     customer_status / milestones_json             —— 所有登录用户均可改
 - 导出 PPT：仅 admin
 
@@ -31,7 +31,7 @@ from notify import dispatch
 
 router = APIRouter(prefix="/api/customer-status", tags=["customer-status"])
 
-_ADMIN_ONLY_FIELDS = {"model", "current_stage", "field_version", "attention_level", "issue_url"}
+_ADMIN_ONLY_FIELDS = {"model", "current_stage", "field_version", "attention_level", "issue_url", "network_status"}
 _USER_FIELDS = {"customer_status", "recent_focus", "key_issues", "milestones_json"}
 
 
@@ -72,6 +72,9 @@ def create_item(
     data["model"] = validate_choice("customer_machine_models", data.get("model"))
     data["customer_id"] = _resolve_customer_id_by_name(db, data.get("battlefield", ""))
     item = models.CustomerStatus(**data)
+    from routers.machine_versions import unique_release
+    rv = unique_release(db, item.field_version)
+    item.field_release_version_id = rv.id if rv else None
     db.add(item)
     db.commit()
     db.refresh(item)
@@ -98,6 +101,7 @@ def update_item(
     changes.pop("version", None)
     is_admin = current_user.role == "admin"
     before = revisions.snapshot(item)
+    old_field_version = item.field_version
     for k, v in changes.items():
         if k in _ADMIN_ONLY_FIELDS and not is_admin:
             raise HTTPException(status_code=403, detail=f"字段「{k}」仅管理员可修改")
@@ -105,6 +109,8 @@ def update_item(
             raise HTTPException(status_code=400, detail=f"字段「{k}」不允许修改")
         if k == "model":
             v = validate_choice("customer_machine_models", v, item.model)
+        if k == "network_status" and v is None:
+            raise HTTPException(400, "请选择在网情况")
         changes[k] = v
     claimed = db.query(models.CustomerStatus).filter_by(id=item_id, version=payload.version).update(
         {"version": payload.version + 1}, synchronize_session=False)
@@ -113,6 +119,9 @@ def update_item(
         raise HTTPException(409, "数据已被他人修改，请刷新后重试")
     for key, value in changes.items():
         setattr(item, key, value)
+    if old_field_version != item.field_version:
+        from routers.machine_versions import record_registration_change
+        record_registration_change(db, item, old_field_version, current_user)
     item.version = payload.version + 1
     revisions.record(db, item, before, user=current_user)
     db.commit()

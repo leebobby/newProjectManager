@@ -439,6 +439,17 @@ export const customerStatusApi = {
   exportPptx: () => http.get('/customer-status/export.pptx', { responseType: 'blob' }),
 }
 
+export const machineVersionApi = {
+  detail: (id) => http.get(`/machine-versions/${id}`),
+  distribution: (params = {}) => http.get('/machine-versions/distribution', { params }),
+  network: (data) => http.patch('/machine-versions/network', data),
+  createPlan: (id, data) => http.post(`/machine-versions/${id}/plans`, data),
+  updatePlan: (id, planId, data) => http.put(`/machine-versions/${id}/plans/${planId}`, data),
+  result: (id, planId, data) => http.post(`/machine-versions/${id}/plans/${planId}/result`, data),
+  verify: (id, planId, data) => http.post(`/machine-versions/${id}/plans/${planId}/verify`, data),
+  cancel: (id, planId, data) => http.post(`/machine-versions/${id}/plans/${planId}/cancel`, data),
+}
+
 export const customerExtraApi = {
   // 信息块定义（全局共享）
   listFields: (include_inactive = false) => http.get('/customer-extra/fields', { params: { include_inactive } }),

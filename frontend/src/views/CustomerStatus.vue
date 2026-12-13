@@ -52,7 +52,7 @@
               default-first-option placeholder="选择或输入" @change="(v) => onVersionChange(row, v)">
               <el-option v-for="v in versionOptions" :key="v.value" :label="v.label" :value="v.value" />
             </el-select>
-            <span v-else>{{ row.field_version || '—' }}</span>
+            <el-button v-else link type="primary" class="version-entry" @click="openMachineVersion(row.id)">{{ row.field_version || '未填写 · 查看详情' }}</el-button>
           </template>
         </el-table-column>
 
@@ -169,7 +169,11 @@
           <HardwareClearance v-if="pageTab === 'hardware'" :focus-machine="hwFocusMachine" />
         </KeepAlive>
       </el-tab-pane>
+      <el-tab-pane label="在网版本分布" name="distribution">
+        <MachineVersionDistribution v-if="pageTab === 'distribution'" ref="distributionRef" @open="openMachineVersion" @changed="load" />
+      </el-tab-pane>
     </el-tabs>
+    <MachineVersionDrawer v-model="versionDrawerVisible" :machine-id="versionMachineId" @changed="onMachineVersionChanged" />
 
     <!-- ── 新增 / 编辑弹窗 ──────────────────────────── -->
     <el-dialog v-model="dialogVisible" :title="editing ? '编辑' : '新增'" width="640px">
@@ -206,6 +210,7 @@
             <el-option v-for="value in modelOptions" :key="value" :value="value" :label="value" />
           </el-select>
         </el-form-item>
+        <el-form-item label="在网情况"><el-select v-model="form.network_status" style="width:100%"><el-option v-for="s in ['待确认','在网','厂内','已退网']" :key="s" :label="s" :value="s" /></el-select></el-form-item>
         <el-form-item label="当前阶段">
           <el-select v-model="form.current_stage" placeholder="请选择" style="width:100%">
             <el-option v-for="s in stages" :key="s" :label="s" :value="s" />
@@ -247,6 +252,8 @@ import { customerIssues, ensureIssues, reloadIssues } from '../store/customerIss
 import { featureColor } from '../utils/featureStatus'
 import { naturalCompare } from '../utils/format'
 import CustomerIssueCell from '../components/CustomerIssueCell.vue'
+import MachineVersionDrawer from '../components/MachineVersionDrawer.vue'
+import MachineVersionDistribution from '../components/MachineVersionDistribution.vue'
 import CustomerIssueTracking from './CustomerIssueTracking.vue'
 import HardwareClearance from './HardwareClearance.vue'
 
@@ -254,9 +261,14 @@ const router = useRouter()
 const route = useRoute()
 
 const isAdmin = auth.isAdmin
+const versionDrawerVisible = ref(false)
+const versionMachineId = ref(null)
+const distributionRef = ref(null)
+function openMachineVersion(id) { versionMachineId.value = id; versionDrawerVisible.value = true }
+function onMachineVersionChanged() { load(); distributionRef.value?.load() }
 
 // 页面顶层 tab：overview=机台总览 / issues=问题跟踪；支持 ?tab=issues&focus=<id> 深链
-const TAB_QUERY = { issues: 'issues', hardware: 'hardware' }
+const TAB_QUERY = { issues: 'issues', hardware: 'hardware', distribution: 'distribution' }
 const pageTab = ref(TAB_QUERY[route.query.tab] || 'overview')
 const trackingFocus = ref(Number(route.query.focus) || null)
 const hwFocusMachine = ref(null)        // 从总览点"硬件清零"跳过来时聚焦的机台
@@ -280,7 +292,7 @@ const showCompleted = ref(false)    // 关键事务/软件类问题是否显示�
 
 const modelConfig = ref([])
 const modelOptions = computed(() => [...new Set([...modelConfig.value, ...(form.model ? [form.model] : [])])])
-const ADMIN_FIELDS = ['model', 'current_stage', 'field_version', 'attention_level', 'issue_url']
+const ADMIN_FIELDS = ['network_status', 'model', 'current_stage', 'field_version', 'attention_level', 'issue_url']
 // recent_focus / key_issues 已迁到 customer_issues 表，不再随机台一起提交
 const USER_FIELDS  = ['customer_status']
 
@@ -289,7 +301,7 @@ const versionOptions = computed(() => versions.value)
 function defaultForm() {
   return {
     machine_id: '', battlefield: '', model: '',
-    current_stage: '', field_version: '',
+    current_stage: '', field_version: '', network_status: '待确认',
     attention_level: 0, customer_status: '', issue_url: '',
   }
 }
