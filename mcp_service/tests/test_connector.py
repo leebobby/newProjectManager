@@ -213,7 +213,8 @@ class StdioIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     invalid = await session.call_tool("get_machine_version_detail", {"machine_status_id": -1})
                     self.assertTrue(invalid.isError)
                     self.assertNotIn("/api/machine-versions/-1", [path for method, path in requests])
-            missing_token_env = {**env, "PM_API_TOKEN": ""}
+            # Windows redirected streams can default to a non-UTF-8 code page.
+            missing_token_env = {**env, "PM_API_TOKEN": "", "PYTHONIOENCODING": "cp1252"}
             check = await asyncio.create_subprocess_exec(sys.executable, str(ENTRY), "check", env=missing_token_env,
                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             stdout, stderr = await asyncio.wait_for(check.communicate(), timeout=30)
