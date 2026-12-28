@@ -42,3 +42,7 @@ playwright-report/
 blob-report/
 .coverage
 htmlcov/
+
+# MCP 连接器本机生成的 OpenCode 配置（含本机绝对路径）
+mcp_service/opencode.mcp.json
+mcp_service/opencode.json

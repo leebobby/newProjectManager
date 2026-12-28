@@ -2,6 +2,8 @@
 
 基于 **FastAPI + SQLite + Vue 3 + Element Plus** 搭建的前后端分离项目管理系统。
 
+OpenCode / MCP 查询接入的最小可运行版本见 [MCP 快速接入](mcp_service/README.md)：独立 Python 连接器，提供机台、版本履历和已发货大版本统计查询，不需要修改现有数据库或前端。
+
 ## 一、部署与升级
 
 [下载部署包（含已构建前端）](packages/project-manager-deploy.zip) 并解压。内网依赖源、同机多实例和旧系统迁移的细节见[部署说明](deploy/使用说明.md)。
