@@ -38,8 +38,12 @@ class ProjectAPI:
         self.settings = settings
         self.transport = transport
 
-    async def get(self, path: str, *, authenticated=True):
-        if path not in ("/health", "/auth/me", "/customer-status", "/machine-versions/distribution") and not re.fullmatch(r"/machine-versions/[1-9][0-9]*", path):
+    async def get(self, path: str, *, authenticated=True, params=None):
+        return await self._request("GET", path, authenticated=authenticated, params=params)
+
+    async def _request(self, method, path, *, authenticated=True, params=None, payload=None):
+        allowed_get = path in ("/health", "/auth/me", "/customer-status", "/machine-versions/distribution", "/mcp-query/catalog") or re.fullmatch(r"/machine-versions/[1-9][0-9]*", path)
+        if not ((method == "GET" and allowed_get) or (method == "POST" and path == "/mcp-query/query")):
             raise QueryError("ROUTE_NOT_ALLOWED", "该接口不在 MCP 查询范围内。")
         if authenticated and not self.settings.token:
             code = "TOKEN_SERVER_MISMATCH" if self.settings.token_mismatch else "AUTH_REQUIRED"
@@ -49,7 +53,7 @@ class ProjectAPI:
             headers["Authorization"] = f"Bearer {self.settings.token}"
         try:
             async with httpx.AsyncClient(timeout=15, follow_redirects=False, transport=self.transport) as client:
-                response = await client.get(self.settings.base_url + path, headers=headers)
+                response = await client.request(method, self.settings.base_url + path, headers=headers, params=params, json=payload)
         except httpx.RequestError:
             raise QueryError("BACKEND_UNREACHABLE", "连接后端失败；检查地址、网络、证书及后端是否启动。") from None
         if response.status_code == 401:
@@ -57,13 +61,39 @@ class ProjectAPI:
         if response.status_code == 403:
             raise QueryError("FORBIDDEN", "当前系统账号无权查询此内容。")
         if response.status_code == 404:
+            if path.startswith("/mcp-query/"):
+                try:
+                    detail = response.json().get("detail")
+                except (ValueError, AttributeError):
+                    detail = None
+                if isinstance(detail, dict) and detail.get("code") == "NOT_FOUND":
+                    raise QueryError("NOT_FOUND", "记录不存在或当前账号不可见。")
+                raise QueryError("BACKEND_UPGRADE_REQUIRED", "后端未安装全模块查询接口。请更新配套后端并重启；只更新 MCP 连接器不够。")
             raise QueryError("NOT_FOUND", "机台或接口不存在；请核对 ID 和后端版本。")
+        if response.status_code in (400, 422):
+            raise QueryError("INVALID_QUERY", "查询参数无效；请先用 get_query_catalog 核对 source、字段、筛选类型及关联关系。")
         if response.status_code != 200:
             raise QueryError("BACKEND_HTTP_ERROR", f"后端返回 HTTP {response.status_code}；请检查后端或 Nginx 日志。")
         try:
             return response.json()
         except ValueError:
             raise QueryError("INVALID_RESPONSE", "后端返回的不是 JSON；请确认地址指向 /api，而非前端页面。") from None
+
+    async def query_catalog(self, module="", source=""):
+        path = "/mcp-query/catalog"
+        body = await self.get(path, params={"module": module, "source": source})
+        if not isinstance(body, dict) or body.get("api_version") != 1 or not isinstance(body.get("sources"), list):
+            raise QueryError("BACKEND_UPGRADE_REQUIRED", "后端全模块查询协议版本不兼容，请更新配套后端。")
+        return self.envelope(body, path)
+
+    async def business_query(self, action, **arguments):
+        path = "/mcp-query/query"
+        if "record_id" in arguments:
+            arguments["record_id"] = str(arguments["record_id"])
+        body = await self._request("POST", path, payload={"action": action, **arguments})
+        if not isinstance(body, dict):
+            raise QueryError("INVALID_RESPONSE", "全模块查询接口返回结构异常。")
+        return self.envelope(body, path)
 
     def envelope(self, data, path):
         return {"ok": True, "source": self.settings.base_url + path,

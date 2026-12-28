@@ -63,7 +63,7 @@ def login(args):
         print("注意：当前进程设置了 PM_API_TOKEN，它优先于本次保存的凭据。")
 
 
-async def smoke():
+async def smoke(all_sources=False):
     """Real MCP subprocess handshake, discovery, and calls; no LLM required."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -102,6 +102,16 @@ async def smoke():
                 print("[通过] 单机台版本详情")
             else:
                 print("[跳过] 当前系统没有机台数据，未调用单机台详情")
+            business = await call("get_query_catalog")
+            print(f"[通过] 全模块查询接口：{len(business['sources'])} 类可用数据源")
+            names = [item["source"] for item in business["sources"]]
+            if not all_sources:
+                names = [name for name in ("wbs_plans", "specials", "iteration_requirements", "domain_risks", "issue_records") if name in names]
+            for source in names:
+                data = await call("query_project_records", {"source": source, "limit": 1})
+                print(f"[通过] {source}：匹配 {data['total']} 条")
+                if data.get("warnings"):
+                    print(f"[提示] {source} 存在数据缺失提示，请在查询结果中查看 warnings")
     print("MCP 查询链路已打通。可进入 OpenCode 发起自然语言查询。")
 
 
@@ -113,7 +123,8 @@ def main(argv=None):
     signin.add_argument("--url", help="现有后端 /api 地址；省略 /api 时自动补全")
     signin.add_argument("--username", help="系统本地账号；省略时交互输入")
     commands.add_parser("logout", help="删除本机保存的连接凭据")
-    commands.add_parser("check", help="启动真实 MCP 子进程，验证握手、工具和后端查询")
+    check = commands.add_parser("check", help="启动真实 MCP 子进程，验证握手、工具和后端查询")
+    check.add_argument("--all-sources", action="store_true", help="逐一验证当前账号可见的全部业务数据源")
     configure = commands.add_parser("configure", help="生成独立的 OpenCode 配置，不覆盖已有文件")
     configure.add_argument("--opencode-major", type=int, choices=(1, 2), default=1)
     configure.add_argument("--output", default="opencode.mcp.json")
@@ -128,7 +139,7 @@ def main(argv=None):
             config_path().unlink(missing_ok=True)
             print("已删除本机保存的连接凭据；若设置了 PM_API_TOKEN，请同时从环境变量中移除。")
         elif args.command == "check":
-            asyncio.run(smoke())
+            asyncio.run(smoke(args.all_sources))
         elif args.command == "configure":
             # Exclusive create: do not replace a user's working OpenCode config.
             with Path(args.output).open("x", encoding="utf-8") as stream:
