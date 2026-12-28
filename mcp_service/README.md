@@ -65,6 +65,8 @@ Linux：
 
 按提示输入系统账号、密码（密码不回显）。凭据保存在当前用户的 `~/.newprojectmanager-mcp/connection.json`，不写进仓库或 OpenCode 配置。POSIX 文件权限为 0600；Windows 沿用用户目录的 ACL，请勿放在共享目录。账号的现有登录有效期到期后重新执行 login，并在 OpenCode 中重连 MCP。
 
+保存凭据采用直接打开配置文件并写入的方式，兼容 Windows 企业 EDR 拦截临时文件重命名/替换的环境；不再使用 `os.replace` 原子替换。POSIX 仍保留文件权限 0600。
+
 `check` 使用官方 MCP 客户端**真正启动子进程**完成握手、列工具和查询，不需要先配置大模型。预期会显示 MCP 握手、账号校验、机台查询、已发货统计、单机台详情通过；系统没有机台时详情显示“跳过”。全部成功退出码为 0；任一失败退出码为 1。
 
 仅本地账号支持交互登录。已有系统 JWT 也可通过 `PM_API_TOKEN` 设置，后端地址使用 `PM_API_BASE_URL`；环境变量优先。不要把 token 发给模型或写入项目文件。SSO token 的获取、刷新由现有登录系统处理，本版不新增 SSO 登录流程。
@@ -141,6 +143,6 @@ python run.py check
 
 前者测试鉴权、固定接口、分页和配置保护；后者必须先登录一个运行中的后端。连接器不修改产品部署包，也不要求重新构建前端。
 
-本次已在 Linux 的 Python 3.11 / 3.12 上通过 11 项连接器测试；通过真实 FastAPI 后端验证 4 个 MCP 工具、版本履历/计划/问题和已发货分布，查询前后 SQLite 全库逻辑内容一致。OpenCode 1.19.6 实际执行 `opencode mcp list` 显示 `newprojectmanager connected`。V1/V2 配置均通过官方配置 schema 校验；V2 未运行实际客户端。未使用大模型验证自然语言回答，Windows 实机和 openEuler 实机验证留待目标环境执行。
+初版已在 Linux 的 Python 3.11 / 3.12 上通过 11 项连接器测试；通过真实 FastAPI 后端验证 4 个 MCP 工具、版本履历/计划/问题和已发货分布，查询前后 SQLite 全库逻辑内容一致。OpenCode 1.19.6 实际执行 `opencode mcp list` 显示 `newprojectmanager connected`。V1/V2 配置均通过官方配置 schema 校验；V2 未运行实际客户端。未使用大模型验证自然语言回答，Windows 实机和 openEuler 实机验证留待目标环境执行。后续增加的 EDR 回归测试覆盖禁止重命名时首次保存和重复登录更新凭据。
 
 官方参考：[OpenCode MCP 配置](https://opencode.ai/docs/mcp-servers/)、[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)。

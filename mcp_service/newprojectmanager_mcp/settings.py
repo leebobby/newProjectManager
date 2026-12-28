@@ -1,6 +1,5 @@
 import json
 import os
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -52,15 +51,13 @@ class Settings:
 
 
 def save_login(base_url: str, token: str):
-    """No credentials in repo/OpenCode JSON. Atomic private file on POSIX."""
+    """No credentials in repo/OpenCode JSON. Direct write; atomic rename is blocked by corporate EDR on Windows."""
     path = config_path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".connection-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump({"api_base_url": base_url, "access_token": token}, stream, ensure_ascii=False)
-            stream.write("\n")
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    if os.name != "nt":
+        # Preserve private file permissions on POSIX without renaming files.
+        path.touch(mode=0o600, exist_ok=True)
+        path.chmod(0o600)
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump({"api_base_url": base_url, "access_token": token}, stream, ensure_ascii=False)
+        stream.write("\n")

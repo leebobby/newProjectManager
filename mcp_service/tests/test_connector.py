@@ -50,6 +50,17 @@ class SettingsTests(unittest.TestCase):
             with patch.dict(os.environ, {"PM_API_TOKEN": "explicit-other-token"}):
                 self.assertEqual(Settings.load().token, "explicit-other-token")
 
+    def test_save_login_works_when_corporate_edr_blocks_rename(self):
+        with patch("os.replace", side_effect=PermissionError("EDR blocks replacement")), patch("os.rename", side_effect=PermissionError("EDR blocks rename")):
+            save_login("https://one.test/api", "first-token")
+            self.assertEqual(Settings.load().token, "first-token")
+            save_login("https://two.test/api", "updated-token")
+            settings = Settings.load()
+            self.assertEqual(settings.base_url, "https://two.test/api")
+            self.assertEqual(settings.token, "updated-token")
+        self.assertTrue(config_path().read_text(encoding="utf-8").endswith("\n"))
+        self.assertEqual(list(config_path().parent.iterdir()), [config_path()])
+
     def test_login_prompt_saves_no_password_and_config_does_not_overwrite(self):
         response = httpx.Response(200, json={"access_token": "private-token"})
         output = io.StringIO()
