@@ -2,7 +2,7 @@
 
 基于 **FastAPI + SQLite + Vue 3 + Element Plus** 搭建的前后端分离项目管理系统。
 
-OpenCode / MCP 查询接入的最小可运行版本见 [MCP 快速接入](mcp_service/README.md)：独立 Python 连接器，提供机台、版本履历和已发货大版本统计查询，不需要修改现有数据库或前端。
+OpenCode / MCP 接入见 [MCP 全模块查询](mcp_service/README.md)：独立 Python 连接器配合后端专用只读接口，覆盖客户面、版本、迭代需求、问题单、专项、领域、WBS、人员、一本通和历史等全部业务模块，支持搜索、关联、完整正文分页读取和统计。全模块版本需要同时更新配套后端。
 
 ## 一、部署与升级
 

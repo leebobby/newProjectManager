@@ -168,6 +168,28 @@ class APITests(unittest.IsolatedAsyncioTestCase):
             await self.api(lambda req: httpx.Response(200, json=body)).distribution()
         self.assertEqual(caught.exception.code, "BACKEND_VERSION_TOO_OLD")
 
+    async def test_business_query_only_uses_fixed_read_endpoint_and_preserves_filters(self):
+        def handler(req):
+            self.assertEqual(req.method, "POST")
+            self.assertEqual(req.url.path, "/api/mcp-query/query")
+            self.assertEqual(req.headers["Authorization"], "Bearer fake-token")
+            payload = json.loads(req.content)
+            self.assertEqual(payload["record_id"], "123")
+            self.assertEqual(payload["source"], "wbs_items")
+            return httpx.Response(200, json={"record": {"id": 123}})
+        result = await self.api(handler).business_query("detail", source="wbs_items", record_id=123)
+        self.assertEqual(result["data"]["record"]["id"], 123)
+        with self.assertRaises(QueryError):
+            await self.api(handler)._request("POST", "/customer-status", payload={})
+
+    async def test_full_query_backend_upgrade_and_missing_record_are_distinguished(self):
+        with self.assertRaises(QueryError) as caught:
+            await self.api(lambda req: httpx.Response(404)).query_catalog()
+        self.assertEqual(caught.exception.code, "BACKEND_UPGRADE_REQUIRED")
+        with self.assertRaises(QueryError) as caught:
+            await self.api(lambda req: httpx.Response(404, json={"detail": {"code": "NOT_FOUND"}})).business_query("detail", source="wbs_items", record_id=1)
+        self.assertEqual(caught.exception.code, "NOT_FOUND")
+
 
 class StdioIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_subprocess_handshake_tools_and_http(self):
@@ -181,8 +203,24 @@ class StdioIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 bodies = {"/api/health": {"status": "ok"}, "/api/auth/me": {"username": "tester"},
                           "/api/customer-status": [{"id": 1, "machine_id": "M-测试", "is_shipped": True}],
                           "/api/machine-versions/1": {"machine": {"id": 1}, "plans": [], "history": [], "issues": []},
-                          "/api/machine-versions/distribution": {"groups": [], "total": 0, "known_count": 0, "unconfirmed_count": 0}}
-                payload = json.dumps(bodies[self.path]).encode()
+                          "/api/machine-versions/distribution": {"groups": [], "total": 0, "known_count": 0, "unconfirmed_count": 0},
+                          "/api/mcp-query/catalog": {"api_version": 1, "sources": [{"source": "wbs_items"}]}}
+                from urllib.parse import urlsplit
+                payload = json.dumps(bodies[urlsplit(self.path).path]).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_POST(self):
+                requests.append((self.command, self.path))
+                if self.path != "/api/mcp-query/query" or self.headers.get("Authorization") != "Bearer integration-token":
+                    self.send_error(403)
+                    return
+                query = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.assert_request = query
+                payload = json.dumps({"items": [{"id": 1}], "total": 1, "returned": 1, "has_more": False}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -206,7 +244,12 @@ class StdioIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     catalog = await session.list_tools()
                     self.assertEqual({t.name for t in catalog.tools}, set(TOOL_NAMES))
                     self.assertTrue(all(t.annotations.readOnlyHint for t in catalog.tools))
-                    for name, args in (("get_connection_status", {}), ("list_machines", {"limit": 1}), ("get_machine_version_detail", {"machine_status_id": 1}), ("get_shipped_major_distribution", {})):
+                    for name, args in (("get_connection_status", {}), ("list_machines", {"limit": 1}), ("get_machine_version_detail", {"machine_status_id": 1}), ("get_shipped_major_distribution", {}),
+                                       ("get_query_catalog", {}), ("search_project_information", {"keyword": "测试"}),
+                                       ("query_project_records", {"source": "wbs_items"}), ("get_project_record", {"source": "wbs_items", "record_id": 1}),
+                                       ("read_project_field", {"source": "wbs_items", "record_id": 1, "field": "current_progress"}),
+                                       ("get_related_records", {"source": "wbs_plans", "record_id": 1, "related_source": "wbs_items"}),
+                                       ("summarize_project_records", {"source": "wbs_items", "group_by": ["status"]}), ("get_issue_analysis", {})):
                         result = await session.call_tool(name, args)
                         self.assertFalse(result.isError)
                         self.assertTrue(result.structuredContent["ok"])
@@ -222,7 +265,7 @@ class StdioIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("AUTH_REQUIRED", stderr.decode())
             self.assertNotIn("integration-token", stdout.decode() + stderr.decode())
         self.assertTrue(requests)
-        self.assertTrue(all(method == "GET" for method, path in requests))
+        self.assertTrue(all(method == "GET" or (method == "POST" and path == "/api/mcp-query/query") for method, path in requests))
 
 
 if __name__ == "__main__":
