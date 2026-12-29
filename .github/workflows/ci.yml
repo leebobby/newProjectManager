@@ -51,6 +51,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r requirements.txt
+      - name: 新增业务模型和字段必须同步适配 MCP
+        run: python mcp_coverage.py
       # 在 backend 目录下跑：conftest 的 client 夹具靠 os.chdir 把 sqlite:///./app.db
       # 指到临时目录，换个工作目录会连到别的库
       - run: python -m pytest tests -q

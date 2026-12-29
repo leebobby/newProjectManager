@@ -201,6 +201,10 @@ opencode
 
 ## 开发验证
 
+新业务功能必须同步适配MCP。开发约定见仓库 [AGENTS.md](../AGENTS.md) 和 [CLAUDE.md](../CLAUDE.md) 的MCP章节。新增/修改模型与字段时更新后端查询目录，非开放内容须登记排除原因；新统计口径、关联或文件/JSON业务信息变化还需同步查询逻辑和行为测试。
+
+在 backend 目录执行 `python mcp_coverage.py` 检查模型/字段覆盖。GitHub CI 会在后端测试前运行，遗漏数据源、新字段、改名/删除字段、无理由或过期排除都会失败。该检查不导入main.py、不启动应用，也不创建数据库。统计口径等没有结构变化的修改仍需人工适配和测试。
+
 ```bash
 python -m unittest discover -s tests -v
 python run.py check --all-sources

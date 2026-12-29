@@ -34,6 +34,24 @@ MODULES = {
     "audit": "操作日志（仅管理员）",
 }
 
+# Every model/column must be queried or explicitly excluded with a reason.
+# These declarations document omissions; they do not expose extra fields.
+MODEL_EXCLUSIONS = {
+    "SpecialEditLock": "专项编辑锁是短期协作运行状态，不属于项目业务查询记录。",
+}
+
+FIELD_EXCLUSIONS = {
+    "User": {"password_hash": "认证凭据，禁止通过MCP查询。"},
+    "MachineLicense": {"file_path": "服务器内部存储路径，查询返回文件元数据和下载入口。"},
+    "MachineLicenseFile": {"file_path": "服务器内部存储路径，历史文件通过下载入口访问。"},
+    "CustomerExtraValue": {"file_path": "服务器内部存储路径，附件通过下载入口访问。"},
+    "ProjectFormationImage": {"image_path": "服务器内部存储路径，图片通过下载入口访问。"},
+    "HandbookItem": {"file_path": "服务器内部存储路径，文档通过下载入口访问。"},
+    "SpecialContent": {"panorama_image_path": "服务器内部存储路径，全景图片通过下载入口访问。"},
+    "IssueSnapshot": {"data_file": "服务器内部快照路径，明细通过issue_records读取。"},
+    "IssueReportDaily": {"file_mtime": "Excel解析缓存的内部失效标记，不是业务时间。"},
+}
+
 # Explicit fields are generated once during development and reviewed in source.
 # Adding a database column never makes it available to MCP automatically.
 SOURCES = {

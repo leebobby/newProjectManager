@@ -93,12 +93,12 @@ def query(client, data, **payload):
 
 
 def test_catalog_covers_all_business_models_and_queries_every_source(client, data):
-    import models
     from mcp_catalog import SOURCES
-    names = {mapper.class_.__name__ for mapper in models.Base.registry.mappers}
-    assert names - {spec.model_name for spec in SOURCES.values()} == {"SpecialEditLock"}
+    from mcp_coverage import coverage_errors
+    from mcp_query import VIRTUAL
+    assert not coverage_errors()
     catalog = client.get("/api/mcp-query/catalog", headers=data["admin"]).json()
-    assert len(catalog["sources"]) == 66
+    assert len(catalog["sources"]) == len(SOURCES) + len(VIRTUAL)
     assert set(catalog["modules"]) >= {"customers", "versions", "iterations", "issues", "specials", "domains", "wbs", "people", "handbook", "history"}
     for source in catalog["sources"]:
         result = query(client, data, source=source["source"], limit=1)
